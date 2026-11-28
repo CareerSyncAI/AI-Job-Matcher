@@ -200,6 +200,18 @@ def _advance_running_stage(db: Session, run_id: UUID, stage: str) -> bool:
 
 def _recover_expired_runs(db: Session, *, resume_id: UUID) -> int:
     """Mark stranded active runs whose lease has expired as failed so recovery is bounded."""
+    # Fast path: avoid executing an UPDATE on every status poll if no active run exists
+    has_active = (
+        db.query(ResumeAnalysisRun.id)
+        .filter(
+            ResumeAnalysisRun.resume_id == resume_id,
+            ResumeAnalysisRun.status.in_(ACTIVE_ANALYSIS_STATUSES),
+        )
+        .first()
+    )
+    if has_active is None:
+        return 0
+
     now = datetime.now(UTC)
     legacy_cutoff = now - timedelta(seconds=QUEUED_LEASE_SECONDS)
     expired_filter = or_(

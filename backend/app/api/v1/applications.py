@@ -795,6 +795,9 @@ def list_job_candidates(
             selectinload(Application.job).selectinload(Job.skills),
             selectinload(Application.candidate),
             selectinload(Application.resume),
+            selectinload(Application.evaluation_runs).selectinload(EvaluationRun.match_result).selectinload(MatchResult.evaluated_skills),
+            selectinload(Application.evaluation_runs).selectinload(EvaluationRun.match_result).selectinload(MatchResult.evidence_claims),
+            selectinload(Application.notes),
         )
         .filter(Application.job_id == job_id)
         .all()
@@ -823,6 +826,9 @@ def get_job_candidate_detail(
             selectinload(Application.job).selectinload(Job.skills),
             selectinload(Application.candidate),
             selectinload(Application.resume),
+            selectinload(Application.evaluation_runs).selectinload(EvaluationRun.match_result).selectinload(MatchResult.evaluated_skills),
+            selectinload(Application.evaluation_runs).selectinload(EvaluationRun.match_result).selectinload(MatchResult.evidence_claims),
+            selectinload(Application.notes),
         )
         .filter(Application.job_id == job_id, Application.candidate_id == candidate_id)
         .one_or_none()

@@ -7,6 +7,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException, status
+from sqlalchemy import inspect
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.config import get_settings
@@ -649,6 +650,14 @@ class DeterministicEvaluationEngine(BaseEvaluationEngine):
 
 
 
+def _sort_key_datetime(dt: datetime | None) -> float:
+    if dt is None:
+        return float("-inf")
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=UTC)
+    return dt.timestamp()
+
+
 class EvaluationService:
     """Orchestrates evaluation runs and persistence of MatchResult and evidence claims."""
 
@@ -801,21 +810,30 @@ class EvaluationService:
         candidate = application.candidate
         resume = application.resume
 
-        # Fetch latest run regardless of status to determine lifecycle state
-        latest_run = (
-            db.query(EvaluationRun)
-            .options(
-                selectinload(EvaluationRun.match_result).selectinload(MatchResult.evaluated_skills),
-                selectinload(EvaluationRun.match_result).selectinload(MatchResult.evidence_claims),
+        # Check if evaluation_runs are already loaded to avoid N+1 queries in batch listings
+        app_state = inspect(application)
+        if "evaluation_runs" not in app_state.unloaded:
+            sorted_runs = sorted(
+                application.evaluation_runs,
+                key=lambda r: (_sort_key_datetime(r.created_at), _sort_key_datetime(r.completed_at), str(r.id)),
+                reverse=True,
             )
-            .filter(EvaluationRun.application_id == application.id)
-            .order_by(
-                EvaluationRun.created_at.desc(),
-                EvaluationRun.completed_at.desc(),
-                EvaluationRun.id.desc(),
+            latest_run = sorted_runs[0] if sorted_runs else None
+        else:
+            latest_run = (
+                db.query(EvaluationRun)
+                .options(
+                    selectinload(EvaluationRun.match_result).selectinload(MatchResult.evaluated_skills),
+                    selectinload(EvaluationRun.match_result).selectinload(MatchResult.evidence_claims),
+                )
+                .filter(EvaluationRun.application_id == application.id)
+                .order_by(
+                    EvaluationRun.created_at.desc(),
+                    EvaluationRun.completed_at.desc(),
+                    EvaluationRun.id.desc(),
+                )
+                .first()
             )
-            .first()
-        )
 
         # Compute current expected configuration fingerprint for job + candidate + resume
         current_config_hash: str | None = None
@@ -883,12 +901,20 @@ class EvaluationService:
         match_result = display_run.match_result if (display_run and display_run.match_result) else None
 
         # Fetch recruiter notes
-        notes = (
-            db.query(RecruiterNote)
-            .filter(RecruiterNote.application_id == application.id)
-            .order_by(RecruiterNote.created_at.desc())
-            .first()
-        )
+        if "notes" not in app_state.unloaded:
+            sorted_notes = sorted(
+                application.notes,
+                key=lambda n: (_sort_key_datetime(n.created_at), str(n.id)),
+                reverse=True,
+            )
+            notes = sorted_notes[0] if sorted_notes else None
+        else:
+            notes = (
+                db.query(RecruiterNote)
+                .filter(RecruiterNote.application_id == application.id)
+                .order_by(RecruiterNote.created_at.desc())
+                .first()
+            )
 
         evidence_items: list[CandidateEvidenceItem] = []
         if match_result:

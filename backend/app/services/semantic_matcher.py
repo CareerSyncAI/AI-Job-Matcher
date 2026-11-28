@@ -10,6 +10,8 @@ Defines:
 
 from __future__ import annotations
 
+import hashlib
+import logging
 import math
 import re
 from abc import ABC, abstractmethod
@@ -19,6 +21,10 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
+
+logger = logging.getLogger(__name__)
+
+_MAX_DIAGNOSTIC_CACHE_ENTRIES = 500
 
 
 @dataclass(frozen=True)
@@ -209,6 +215,7 @@ class AIServiceDiagnosticMatcher(BaseSemanticMatcher):
         self.timeout_seconds = timeout_seconds
         self.fallback_matcher = fallback_matcher or SublinearTFCosineMatcher()
         self.client_factory = client_factory
+        self._cache: dict[str, dict[str, Any]] = {}
 
     @property
     def scoring_matcher_id(self) -> str:
@@ -250,6 +257,11 @@ class AIServiceDiagnosticMatcher(BaseSemanticMatcher):
             }
             return self._with_diagnostics(baseline, diagnostics)
 
+        cache_key = hashlib.sha256(f"{candidate_text.strip()}:{job_text.strip()}".encode()).hexdigest()
+        if cache_key in self._cache:
+            diagnostics["ai_service"] = dict(self._cache[cache_key])
+            return self._with_diagnostics(baseline, diagnostics)
+
         payload = {
             "candidate_profile": {
                 "headline": "",
@@ -274,7 +286,7 @@ class AIServiceDiagnosticMatcher(BaseSemanticMatcher):
             response.raise_for_status()
             service_result = response.json()
             self._validate_service_result(service_result)
-            diagnostics["ai_service"] = {
+            ai_diag = {
                 "requested_method": "embedding",
                 "status": service_result["status"],
                 "method": service_result["method"],
@@ -285,6 +297,11 @@ class AIServiceDiagnosticMatcher(BaseSemanticMatcher):
                 "diagnostics": service_result.get("diagnostics", {}),
                 "used_for_ranking": False,
             }
+            if service_result.get("status") == "ok":
+                if len(self._cache) >= _MAX_DIAGNOSTIC_CACHE_ENTRIES:
+                    self._cache.pop(next(iter(self._cache)), None)
+                self._cache[cache_key] = ai_diag
+            diagnostics["ai_service"] = ai_diag
         except (httpx.HTTPError, ValueError, TypeError, KeyError) as exc:
             diagnostics["ai_service"] = {
                 "requested_method": "embedding",
