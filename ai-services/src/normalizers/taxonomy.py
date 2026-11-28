@@ -134,6 +134,8 @@ CANONICAL_SKILLS: dict[str, tuple[str, list[str]]] = {
     "Active Directory": (DOMAINS["DEVOPS"], ["active directory", "azure ad", "ad ds"]),
     "Networking": (DOMAINS["SECURITY"], ["networking", "network design", "tcp/ip", "dns", "dhcp", "vpn"]),
     "Cybersecurity": (DOMAINS["SECURITY"], ["cybersecurity", "cyber security", "information security", "infosec", "vulnerability management", "information assurance"]),
+    "Data Loss Prevention": (DOMAINS["SECURITY"], ["data loss prevention", "dlp"]),
+    "SIEM": (DOMAINS["SECURITY"], ["siem", "security information and event management"]),
     "PowerShell": (DOMAINS["DEVOPS"], ["powershell", "posh"]),
     "Bash": (DOMAINS["DEVOPS"], ["bash", "shell scripting", "shell script"]),
     "Virtualization": (DOMAINS["DEVOPS"], ["virtualization", "vmware", "hyper-v", "esxi", "vsphere"]),
@@ -206,7 +208,7 @@ for canonical, (category, aliases) in CANONICAL_SKILLS.items():
 # Disambiguation list for short/ambiguous skill tokens that require strict word boundary or context
 AMBIGUOUS_SKILLS = {
     "c": {"contexts": ["c/c++", "c language", "c programming", "ansi c", "embedded c", "c / c++", "c/cpp", "c, c++", "c++ / c", "pure c", "c and c++", "c & c++", "c/embedded", "languages: c", "language: c"]},
-    "go": {"contexts": ["golang", "go language", "go lang", "go /", "/ go", "python, go", "go, python", "backend in go", "wrote in go", "written in go", "built in go", "services in go", "go microservices", "go routines", "go developer", "go backend", "languages: go", "language: go", ", go", "go,", "go |"]},
+    "go": {"contexts": ["golang", "go language", "go lang", "go /", "/ go", "python, go", "go, python", "backend in go", "wrote in go", "written in go", "built in go", "services in go", "in go", "with go", "using go", "go services", "go apis", "go worker", "go microservices", "go routines", "go developer", "go backend", "languages: go", "language: go", ", go", "go,", "go |"]},
     "r": {"contexts": ["r programming", "r language", "r/python", "python/r", "r studio", "rstudio", "data science", "statistics", "statistical"]},
     "spring": {"contexts": ["spring boot", "spring framework", "java spring", "spring mvc", "spring cloud", "spring data", "spring security"]},
     "node": {"contexts": ["node.js", "nodejs", "node js", "node/express", "express/node", "express", "express.js", "expressjs", "node/react", "react/node", "node developer", "node backend", "npm", "javascript", "typescript", "fullstack", "full stack", "mean stack", "mern stack"]},

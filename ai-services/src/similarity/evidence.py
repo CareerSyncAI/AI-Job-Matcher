@@ -5,6 +5,8 @@ import re
 from collections.abc import Iterable
 from typing import Any, TypedDict
 
+from src.normalizers.taxonomy import ALIAS_LOOKUP, AMBIGUOUS_SKILLS, CANONICAL_SKILLS
+
 _NEGATION = re.compile(
     r"\b(?:no|not|never|without|lack(?:s|ed|ing)?)\b.{0,48}\b(?:experience|proficiency|expertise|use|uses|using|used|worked|knowledge|familiar)\b"
     r"|\b(?:do not|don't|did not|didn't)\b.{0,48}\b(?:experience|proficiency|expertise|use|using|knowledge)\b"
@@ -31,7 +33,12 @@ _LATER_POSITIVE = re.compile(
 )
 _THIRD_PARTY = re.compile(
     r"^(?:\s*)(?:my employer|our team|the team|the company|the employer|a client|the client|"
-    r"my manager|the manager|my colleague|a colleague|they|he|she)\b",
+    r"my manager|the manager|my colleague|a colleague|they|he|she|"
+    r"(?:engineers?|developers?|team|staff|contractors?|consultants?)\s+(?:at|from)\s+"
+    r"(?:another|a|an|the|external|third[- ]party)\s+(?:vendor|company|organization|agency|partner|client|firm)|"
+    r"(?:another|third[- ]party|external)\s+(?:vendor|contractor|partner))\b"
+    r"|\b(?:another|third[- ]party|external)\s+(?:vendor|contractor|partner)\b"
+    r"|\bby\s+(?:my|our|the|another)\s+(?:employer|team|company|client|manager|colleague|vendor|contractor)\b",
     re.IGNORECASE,
 )
 def unique_skill_items(values: Iterable[str] | None) -> list[str]:
@@ -115,8 +122,20 @@ def evaluate_skill_evidence(
 def _requirement_pattern(skill: str) -> re.Pattern[str]:
     if skill.casefold() == ".net":
         # ASP.NET includes the .NET platform name; retain the leading dot in the match.
-        return re.compile(r"(?<![A-Za-z0-9])(?:ASP)?(\.NET)(?![A-Za-z])", re.IGNORECASE)
-    return re.compile(rf"(?<![A-Za-z0-9])({re.escape(skill)})(?![A-Za-z])", re.IGNORECASE)
+        return re.compile(r"(?<![A-Za-z0-9_-])(?:ASP)?(\.NET)(?![A-Za-z-])", re.IGNORECASE)
+    return re.compile(rf"(?<![A-Za-z0-9_-])({re.escape(skill)})(?![A-Za-z-])", re.IGNORECASE)
+
+
+def _search_terms_for_requirement(skill: str) -> list[str]:
+    """Expand a skill requirement to its canonical name and taxonomy aliases (longest first)."""
+    terms: list[str] = [skill]
+    entry = ALIAS_LOOKUP.get(skill.casefold())
+    if entry:
+        canon, _ = entry
+        terms.append(canon)
+        terms.extend(CANONICAL_SKILLS.get(canon, ("", []))[1])
+    deduped = unique_skill_items(terms)
+    return sorted(deduped, key=lambda t: (-len(t), t.casefold()))
 
 
 def _quote_encloses_mention(sentence: str, start: int, end: int) -> bool:
@@ -161,41 +180,56 @@ def classify_skill_evidence(
     if not skill:
         return "insufficient_information", None, "no_requirement_text", "Requirement is empty."
 
-    pattern = _requirement_pattern(skill)
-    declared = any(pattern.search(item) for item in unique_skill_items(declared_skills))
+    search_terms = _search_terms_for_requirement(skill)
+    patterns = [(term, _requirement_pattern(term)) for term in search_terms]
+    declared = any(
+        pat.search(item)
+        for _, pat in patterns
+        for item in unique_skill_items(declared_skills)
+    )
     mentions: list[dict[str, str]] = []
     text = source_text if isinstance(source_text, str) else ""
+    text_lower = text.casefold()
     sentences = re.split(r"(?<=[.!?;\n])\s+|[\n;]+", text)
     for sentence in sentences:
         for clause, connector in _clauses(sentence):
-            for match in pattern.finditer(clause):
-                quote = sentence.strip()[:200]
-                context = clause[max(0, match.start() - 80):match.start()] + " " + clause[match.end():match.end() + 80]
-                negative = _NEGATION.search(context)
-                learning = _LEARNING.search(context)
-                demonstration = _DEMONSTRATION.search(context)
-                actor_is_third_party = bool(_THIRD_PARTY.search(clause)) or bool(
-                    re.search(r"\bby\s+(?:my|our|the)\s+(?:employer|team|company|client|manager|colleague)\b", clause, re.IGNORECASE)
-                )
-                if negative:
-                    status, evidence_type = "not_detected", "explicit_negation"
-                elif _quote_encloses_mention(clause, match.start(), match.end()):
-                    status, evidence_type = "insufficient_information", "quoted_mention"
-                elif learning:
-                    status, evidence_type = "insufficient_information", "learning_intent"
-                elif demonstration and actor_is_third_party:
-                    status, evidence_type = "insufficient_information", "third_party_experience"
-                elif demonstration:
-                    status, evidence_type = "supported", "demonstrated_context"
-                else:
-                    status, evidence_type = "insufficient_information", "unqualified_mention"
-                mentions.append({
-                    "status": status,
-                    "type": evidence_type,
-                    "quote": quote,
-                    "clause": clause,
-                    "connector": connector,
-                })
+            seen_spans: set[tuple[int, int]] = set()
+            for term, pattern in patterns:
+                if term.casefold() in AMBIGUOUS_SKILLS:
+                    contexts = AMBIGUOUS_SKILLS[term.casefold()]["contexts"]
+                    if not any(ctx.casefold() in text_lower for ctx in contexts):
+                        continue
+                target_text = sentence if " and " in term.casefold() else clause
+                for match in pattern.finditer(target_text):
+                    span = (match.start(), match.end())
+                    if any(s <= span[0] and span[1] <= e for s, e in seen_spans):
+                        continue
+                    seen_spans.add(span)
+                    quote = sentence.strip()[:200]
+                    context = target_text[max(0, match.start() - 80):match.start()] + " " + target_text[match.end():match.end() + 80]
+                    negative = _NEGATION.search(context)
+                    learning = _LEARNING.search(context)
+                    demonstration = _DEMONSTRATION.search(context)
+                    actor_is_third_party = bool(_THIRD_PARTY.search(target_text))
+                    if negative:
+                        status, evidence_type = "not_detected", "explicit_negation"
+                    elif _quote_encloses_mention(clause, match.start(), match.end()):
+                        status, evidence_type = "insufficient_information", "quoted_mention"
+                    elif learning:
+                        status, evidence_type = "insufficient_information", "learning_intent"
+                    elif demonstration and actor_is_third_party:
+                        status, evidence_type = "insufficient_information", "third_party_experience"
+                    elif demonstration:
+                        status, evidence_type = "supported", "demonstrated_context"
+                    else:
+                        status, evidence_type = "insufficient_information", "unqualified_mention"
+                    mentions.append({
+                        "status": status,
+                        "type": evidence_type,
+                        "quote": quote,
+                        "clause": clause,
+                        "connector": connector,
+                    })
 
     supported = [item for item in mentions if item["status"] == "supported"]
     negated = [item for item in mentions if item["type"] == "explicit_negation"]

@@ -91,3 +91,29 @@ def test_duplicate_profile_text_does_not_turn_sparse_evidence_into_absence(match
     })
     assert duplicated == original
     assert duplicated[1]["verification_type"] == "insufficient_material"
+
+
+@pytest.mark.parametrize(
+    ("requirement", "text", "expected_status"),
+    [
+        ("Go", "I designed a go-live checklist for customer onboarding.", "not_detected"),
+        ("Go", "Built go-to-market tooling for sales teams.", "not_detected"),
+        ("Go", "Implemented Golang worker pools for event ingestion.", "supported"),
+        ("Go", "Built backend microservices in Go and PostgreSQL.", "supported"),
+        ("Data Loss Prevention", "Configured DLP policies across endpoints.", "supported"),
+        ("Data Loss Prevention", "No experience with DLP tooling.", "not_detected"),
+        ("SIEM", "Investigated alerts using a security information and event management tool.", "supported"),
+        ("SIEM", "No experience with security information and event management platforms.", "not_detected"),
+        ("Docker", "Engineers at another vendor built Docker images.", "insufficient_information"),
+        ("Docker", "Engineers at another vendor built the gateway, and I built Docker images.", "supported"),
+    ],
+)
+def test_evidence_parity_alias_disambiguation_and_vendor_attribution(requirement, text, expected_status):
+    from src.similarity.evidence import evaluate_skill_evidence
+
+    out = evaluate_skill_evidence(
+        {"sections": {"experience": text}},
+        {"required_skills": [requirement], "preferred_skills": []},
+    )
+    row = out["evidence_breakdown"][0]
+    assert row["status"] == expected_status
