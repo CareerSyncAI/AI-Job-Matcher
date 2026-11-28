@@ -323,43 +323,50 @@ def test_postgres_upgrade_from_0002_preserves_data_and_fks(pg_engine):
 
 
 def test_postgres_single_active_analysis_run_and_atomic_claim(pg_engine):
-    """Verify PostgreSQL partial unique index prevents duplicate active runs and atomic claim succeeds once."""
+    """Verify PostgreSQL partial unique indexes and atomic worker claim/terminal immutability."""
     from sqlalchemy.exc import IntegrityError
     from sqlalchemy.orm import sessionmaker
 
-    from app.models.entities import CandidateProfile, Resume, ResumeAnalysisRun, User
-    from app.models.enums import ProcessingStatus, ResumeAnalysisStatus, UserRole
-    from app.services.resume_analysis import execute_analysis_run
+    from app.models.entities import ResumeAnalysisRun
+    from app.models.enums import ResumeAnalysisStatus
+    from app.services.resume_analysis import execute_analysis_run, mark_run_failed_atomic
+
+    user_id = uuid4()
+    cand_id = uuid4()
+    resume_id = uuid4()
+
+    with pg_engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO users (id, email, password_hash, role, is_active) "
+                "VALUES (:uid, :email, 'hash123', 'candidate', true)"
+            ),
+            {"uid": user_id, "email": f"pg_conc_{user_id.hex[:8]}@example.com"},
+        )
+        conn.execute(
+            text("INSERT INTO candidate_profiles (id, user_id, name) VALUES (:cid, :uid, 'PG Conc')"),
+            {"cid": cand_id, "uid": user_id},
+        )
+        conn.execute(
+            text(
+                "INSERT INTO resumes (id, candidate_id, original_filename, storage_key, mime_type, "
+                "byte_size, sha256, processing_status, extracted_text) "
+                "VALUES (:rsid, :cid, 'pg.pdf', :skey, 'application/pdf', 128, :sha, 'completed', :txt)"
+            ),
+            {
+                "rsid": resume_id,
+                "cid": cand_id,
+                "skey": f"pg_{resume_id.hex}.pdf",
+                "sha": uuid4().hex + uuid4().hex,
+                "txt": "Experience\n- Built Python APIs.\nSkills\nPython\nEducation\nB.S. CS",
+            },
+        )
 
     Session = sessionmaker(bind=pg_engine, expire_on_commit=False)
     with Session() as db:
-        user = User(
-            email=f"pg_conc_{uuid4().hex[:8]}@example.com",
-            password_hash="hash123",
-            role=UserRole.CANDIDATE,
-            is_active=True,
-        )
-        db.add(user)
-        db.flush()
-        cand = CandidateProfile(user_id=user.id, email=user.email, name="PG Conc")
-        db.add(cand)
-        db.flush()
-        resume = Resume(
-            candidate_id=cand.id,
-            original_filename="pg.pdf",
-            storage_key=f"pg_{uuid4().hex}.pdf",
-            mime_type="application/pdf",
-            byte_size=128,
-            sha256=uuid4().hex + uuid4().hex,
-            processing_status=ProcessingStatus.COMPLETED,
-            extracted_text="Experience\n- Built Python APIs.\nSkills\nPython\nEducation\nB.S. CS",
-        )
-        db.add(resume)
-        db.flush()
-
         run1 = ResumeAnalysisRun(
-            resume_id=resume.id,
-            initiated_by_user_id=user.id,
+            resume_id=resume_id,
+            initiated_by_user_id=user_id,
             status=ResumeAnalysisStatus.QUEUED,
             current_stage="queued",
             attempt_number=1,
@@ -368,8 +375,8 @@ def test_postgres_single_active_analysis_run_and_atomic_claim(pg_engine):
         db.commit()
 
         run2 = ResumeAnalysisRun(
-            resume_id=resume.id,
-            initiated_by_user_id=user.id,
+            resume_id=resume_id,
+            initiated_by_user_id=user_id,
             status=ResumeAnalysisStatus.QUEUED,
             current_stage="queued",
             attempt_number=1,
@@ -383,7 +390,8 @@ def test_postgres_single_active_analysis_run_and_atomic_claim(pg_engine):
         db.refresh(run1)
         assert run1.status == ResumeAnalysisStatus.COMPLETED
 
-        # Re-executing a completed run is a no-op
+        # Re-executing a completed run is a no-op and terminal state is immutable
         execute_analysis_run(run1.id, db=db)
+        assert mark_run_failed_atomic(db, run1.id, failure_code="worker_timeout") is False
         db.refresh(run1)
         assert run1.status == ResumeAnalysisStatus.COMPLETED

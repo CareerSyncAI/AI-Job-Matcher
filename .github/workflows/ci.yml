@@ -222,4 +222,4 @@ jobs:
         env:
           PYTHONPATH: "."
         run: |
-          python -m pytest backend/tests/test_checkpoint_idempotency.py backend/tests/test_deduplication_safety.py backend/tests/test_taxonomy_matching.py -v
+          python -m pytest --noconftest backend/tests/test_checkpoint_idempotency.py backend/tests/test_deduplication_safety.py backend/tests/test_taxonomy_matching.py -v
