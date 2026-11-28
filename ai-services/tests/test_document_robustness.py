@@ -51,6 +51,46 @@ def test_searchable_pdf_retains_text_from_both_layouts(second_column_x):
     assert not result["is_scanned"]
 
 
+@pytest.mark.parametrize("sidebar_left", [False, True])
+def test_pdf_columns_preserve_section_attribution(sidebar_left, monkeypatch):
+    main, side = (330, 50) if sidebar_left else (50, 330)
+    lines = [
+        (50, 730, "Taylor Example"),
+        (main, 704, "Work Experience"), (side, 704, "Skills"),
+        (main, 686, "Maintained scheduled pipelines."), (side, 686, "Python, SQL and Docker"),
+        (main, 668, "Implemented nightly monitoring."), (side, 668, "Education"),
+        (main, 650, "Projects"), (side, 650, "BSc Applied Computing"),
+        (main, 632, "Built a forecast dashboard."),
+    ]
+    detector = SectionDetector()
+    expected = {
+        "contact": "Taylor Example",
+        "experience": ["Maintained scheduled pipelines.", "Implemented nightly monitoring."],
+        "projects": ["Built a forecast dashboard."],
+        "skills": ["Python, SQL and Docker"],
+        "education": ["BSc Applied Computing"],
+    }
+    parsed = detector.split_sections(PDFParser().parse_stream(_text_pdf(lines))["text"])
+    assert parsed.pop("contact") == expected.pop("contact")
+    assert {key: [line.strip() for line in value.splitlines() if line.strip()]
+            for key, value in parsed.items()} == expected
+    monkeypatch.setattr(PDFParser, "_order_resume_columns", staticmethod(lambda text: text))
+    baseline = detector.split_sections(PDFParser().parse_stream(_text_pdf(lines))["text"])
+    assert set(parsed).difference(baseline)
+
+
+def test_pdf_layout_keeps_single_column_with_right_aligned_dates():
+    lines = [
+        (50, 710, "Work Experience"),
+        (50, 690, "Analyst at Elm"), (360, 690, "2019 - 2022"),
+        (50, 670, "Scientist at Vale"), (360, 670, "2022 - 2024"),
+        (50, 650, "Clinical Rotations"), (50, 630, "Documented patient care."),
+    ]
+    parsed = SectionDetector().split_sections(PDFParser().parse_stream(_text_pdf(lines))["text"])
+    assert parsed["experience"].index("2019 - 2022") < parsed["experience"].index("Scientist at Vale")
+    assert parsed["projects"] == "Documented patient care."
+
+
 def test_explicit_empty_and_image_only_pdf_warnings():
     empty = PDFParser().parse_stream(_text_pdf([]))
     assert empty["text"] == ""
