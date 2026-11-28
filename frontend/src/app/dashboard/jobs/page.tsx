@@ -140,6 +140,7 @@ export default function JobsPage() {
   }, [jobs, searchTerm, selectedArrangement, selectedCategory, sortBy]);
 
   const handleApply = async (jobId: string, jobTitle: string) => {
+    if (appliedJobs[jobId] || applyingJobId === jobId) return;
     try {
       setApplyingJobId(jobId);
       await api.post(`/jobs/${jobId}/applications`, {});
@@ -289,6 +290,18 @@ export default function JobsPage() {
           </div>
 
           <div className="flex items-center gap-2 self-end sm:self-center">
+            {statusMessage.type === "success" && (
+              <Link
+                href="/dashboard/applications"
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
+                  isDark
+                    ? "bg-emerald-500 text-slate-950 hover:bg-emerald-400"
+                    : "bg-emerald-600 text-white hover:bg-emerald-700"
+                }`}
+              >
+                Track in My Applications →
+              </Link>
+            )}
             {statusMessage.showResumeLink && (
               <Link
                 href="/dashboard/resume"

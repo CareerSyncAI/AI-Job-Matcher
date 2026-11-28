@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, Suspense } from "react";
+import React, { useState, useEffect, Suspense } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth, UserRole } from "@/lib/auth";
@@ -19,9 +19,10 @@ import {
 
 function RegisterForm() {
   const router = useRouter();
-  const { register, isLoading: authLoading } = useAuth();
+  const { register, user, isAuthenticated, isLoading: authLoading } = useAuth();
   const { isDark, toggleTheme } = useTheme();
 
+  const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -31,6 +32,12 @@ function RegisterForm() {
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (!authLoading && isAuthenticated && user) {
+      router.replace("/dashboard");
+    }
+  }, [authLoading, isAuthenticated, user, router]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -57,7 +64,7 @@ function RegisterForm() {
         email.trim().toLowerCase(),
         password,
         role,
-        undefined,
+        fullName.trim() || undefined,
         role === "recruiter" ? organizationName.trim() : undefined
       );
       router.replace("/dashboard");
@@ -147,6 +154,20 @@ function RegisterForm() {
 
           {/* Form */}
           <form onSubmit={handleSubmit} className="space-y-4">
+            <div className="space-y-1.5">
+              <label htmlFor="reg-name" className="block text-xs font-medium text-slate-300">
+                Full Name (Optional)
+              </label>
+              <input
+                id="reg-name"
+                type="text"
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                placeholder="e.g. Alex Morgan"
+                className="w-full bg-slate-950 border border-slate-800 text-slate-100 text-sm rounded-xl px-4 py-3 focus:outline-none focus:border-emerald-500 transition placeholder:text-slate-600"
+              />
+            </div>
+
             {role === "recruiter" && (
               <div className="space-y-1.5">
                 <label htmlFor="reg-org" className="block text-xs font-medium text-slate-300">Company / Organization Name</label>

@@ -414,6 +414,16 @@ export default function CandidateApplicationsPage() {
                 <IconBriefcase size={15} />
                 Browse Open Opportunities
               </Link>
+              <Link
+                href="/dashboard/resume"
+                className={`px-4 py-2.5 rounded-xl text-xs font-semibold border transition ${
+                  isDark
+                    ? "bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700"
+                    : "bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200"
+                }`}
+              >
+                Upload CV in Resume Studio
+              </Link>
               {applications.length > 0 && (
                 <button
                   type="button"
@@ -490,6 +500,18 @@ export default function CandidateApplicationsPage() {
                       >
                         <IconTarget size={14} />
                         View Match Results
+                      </Link>
+
+                      <Link
+                        href="/dashboard/resume"
+                        className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition ${
+                          isDark
+                            ? "bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700"
+                            : "bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200"
+                        }`}
+                        title="Optimize your resume in Resume Studio"
+                      >
+                        Resume Studio
                       </Link>
 
                       <Link
