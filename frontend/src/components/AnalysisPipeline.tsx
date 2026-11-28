@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useMemo } from "react";
 import {
   PipelineStageItem,
   PipelineStageStatus,
@@ -31,10 +31,25 @@ const STAGE_BADGE_STYLES: Record<PipelineStageStatus, string> = {
 
 const STAGE_STATUS_LABELS: Record<PipelineStageStatus, string> = {
   pending: "Pending",
-  running: "Running",
+  running: "In Progress",
   completed: "Completed",
   failed: "Failed",
 };
+
+function getTroubleshootingAdvice(errorText?: string | null): string | null {
+  if (!errorText) return null;
+  const lower = errorText.toLowerCase();
+  if (lower.includes("extract") || lower.includes("text") || lower.includes("parse") || lower.includes("unreadable")) {
+    return "Ensure the resume contains selectable text rather than flattened scanned images, and is not password-protected.";
+  }
+  if (lower.includes("timeout") || lower.includes("network") || lower.includes("connection")) {
+    return "A temporary network or server interruption occurred. Your resume record is intact—click Retry AI Analysis to resume.";
+  }
+  if (lower.includes("format") || lower.includes("extension")) {
+    return "Only standard .pdf and .docx file formats are supported. Please convert your file and re-upload.";
+  }
+  return "Review the failure details above. You can retry analysis without re-uploading your file.";
+}
 
 export const AnalysisPipeline: React.FC<AnalysisPipelineProps> = ({
   phase,
@@ -51,6 +66,26 @@ export const AnalysisPipeline: React.FC<AnalysisPipelineProps> = ({
 }) => {
   const isRunning = phase === "analyzing" || phase === "validating" || phase === "uploading";
   const isFailed = phase === "failed" || phase === "needs_attention";
+
+  // Calculate active stage index and completed stage count for progress presentation
+  const progressStats = useMemo(() => {
+    if (!stages || stages.length === 0) return null;
+    const completedCount = stages.filter((s) => s.status === "completed").length;
+    const runningIdx = stages.findIndex((s) => s.status === "running");
+    const activeStepNumber = runningIdx >= 0 ? runningIdx + 1 : completedCount > 0 ? completedCount : 1;
+    const percent = Math.round((completedCount / stages.length) * 100);
+    return {
+      completedCount,
+      totalCount: stages.length,
+      activeStepNumber,
+      percent,
+    };
+  }, [stages]);
+
+  const failureAdvice = useMemo(
+    () => getTroubleshootingAdvice(errorMessage),
+    [errorMessage]
+  );
 
   return (
     <section
@@ -81,6 +116,11 @@ export const AnalysisPipeline: React.FC<AnalysisPipelineProps> = ({
             <h2 className="text-base font-bold tracking-tight">
               AI Analysis Pipeline
             </h2>
+            {progressStats && isRunning && (
+              <span className="text-[11px] font-mono px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                Step {progressStats.activeStepNumber} of {progressStats.totalCount}
+              </span>
+            )}
           </div>
           <p
             role="status"
@@ -115,7 +155,7 @@ export const AnalysisPipeline: React.FC<AnalysisPipelineProps> = ({
             <button
               type="button"
               onClick={onCheckStatus}
-              className="px-4 py-2 text-xs font-semibold rounded-xl bg-amber-500 text-slate-950 hover:bg-amber-400 transition cursor-pointer shadow-sm"
+              className="px-4 py-2 text-xs font-semibold rounded-xl bg-amber-500 text-slate-950 hover:bg-amber-400 transition cursor-pointer shadow-sm focus:outline-none focus:ring-2 focus:ring-amber-400"
             >
               Check Status
             </button>
@@ -124,7 +164,7 @@ export const AnalysisPipeline: React.FC<AnalysisPipelineProps> = ({
               type="button"
               onClick={onRetryAnalysis}
               disabled={!canTriggerAnalysis}
-              className="px-4 py-2 text-xs font-semibold rounded-xl bg-rose-500 text-white hover:bg-rose-600 disabled:opacity-50 disabled:cursor-not-allowed transition cursor-pointer shadow-sm"
+              className="px-4 py-2 text-xs font-semibold rounded-xl bg-rose-500 text-white hover:bg-rose-600 disabled:opacity-50 disabled:cursor-not-allowed transition cursor-pointer shadow-sm focus:outline-none focus:ring-2 focus:ring-rose-400"
             >
               {actionLabel}
             </button>
@@ -134,7 +174,7 @@ export const AnalysisPipeline: React.FC<AnalysisPipelineProps> = ({
               onClick={onStartAnalysis}
               disabled={!canTriggerAnalysis || isRunning}
               aria-busy={phase === "analyzing"}
-              className={`px-4 py-2 text-xs font-semibold rounded-xl transition shadow-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+              className={`px-4 py-2 text-xs font-semibold rounded-xl transition shadow-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-emerald-400 ${
                 phase === "completed" || phase === "partial"
                   ? isDark
                     ? "bg-slate-800 text-emerald-300 border border-emerald-500/30 hover:bg-slate-700"
@@ -147,6 +187,22 @@ export const AnalysisPipeline: React.FC<AnalysisPipelineProps> = ({
           ) : null}
         </div>
       </div>
+
+      {/* Progress Bar when running */}
+      {isRunning && progressStats && (
+        <div className="mt-4 space-y-1.5" role="progressbar" aria-valuenow={progressStats.percent} aria-valuemin={0} aria-valuemax={100} aria-label="Analysis pipeline progress">
+          <div className="flex justify-between text-[11px] font-mono text-emerald-400">
+            <span>Evaluating resume structure and skills...</span>
+            <span>{progressStats.percent}%</span>
+          </div>
+          <div className={`w-full rounded-full h-1.5 overflow-hidden ${isDark ? "bg-slate-800" : "bg-slate-200"}`}>
+            <div
+              className="bg-gradient-to-r from-emerald-500 to-teal-400 h-1.5 rounded-full transition-all duration-300"
+              style={{ width: `${Math.max(10, progressStats.percent)}%` }}
+            />
+          </div>
+        </div>
+      )}
 
       {connectionWarning && (
         <div
@@ -163,24 +219,37 @@ export const AnalysisPipeline: React.FC<AnalysisPipelineProps> = ({
         </div>
       )}
 
+      {/* Actionable Error Presentation */}
       {errorMessage && (phase === "failed" || phase === "needs_attention") && (
         <div
           role="alert"
-          className={`mt-4 p-3.5 rounded-xl border text-xs flex items-start gap-2.5 ${
+          className={`mt-4 p-4 rounded-xl border text-xs space-y-2 ${
             isDark
               ? "bg-rose-950/40 border-rose-800/60 text-rose-200"
               : "bg-rose-50 border-rose-200 text-rose-900"
           }`}
         >
-          <IconAlertTriangle size={16} className="shrink-0 text-rose-500 mt-0.5" />
-          <p className="leading-relaxed break-words">{errorMessage}</p>
+          <div className="flex items-start gap-2.5">
+            <IconAlertTriangle size={16} className="shrink-0 text-rose-500 mt-0.5" />
+            <div className="space-y-1 flex-1">
+              <p className="font-semibold text-sm">Analysis Pipeline Issue</p>
+              <p className="leading-relaxed break-words opacity-95">{errorMessage}</p>
+            </div>
+          </div>
+          {failureAdvice && (
+            <div className={`mt-2 p-2.5 rounded-lg border text-[11px] leading-relaxed ${
+              isDark ? "bg-slate-900/60 border-rose-800/40 text-slate-300" : "bg-white/80 border-rose-200 text-slate-700"
+            }`}>
+              <strong>Recommended Action: </strong>{failureAdvice}
+            </div>
+          )}
         </div>
       )}
 
-      {/* Backend-Driven Stage List or Truthful General Status */}
+      {/* Backend-Driven Stage List */}
       {stages.length > 0 ? (
         <ol className="mt-5 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
-          {stages.map((stage) => {
+          {stages.map((stage, sIdx) => {
             const isStageRunning = stage.status === "running";
             const isStageCompleted = stage.status === "completed";
             const isStageFailed = stage.status === "failed";
@@ -192,8 +261,8 @@ export const AnalysisPipeline: React.FC<AnalysisPipelineProps> = ({
                 className={`p-3.5 rounded-xl border transition-colors ${
                   isStageRunning
                     ? isDark
-                      ? "bg-emerald-950/20 border-emerald-500/40"
-                      : "bg-emerald-50/70 border-emerald-300"
+                      ? "bg-emerald-950/20 border-emerald-500/40 ring-1 ring-emerald-500/30"
+                      : "bg-emerald-50/70 border-emerald-300 ring-1 ring-emerald-400"
                     : isStageFailed
                     ? isDark
                       ? "bg-rose-950/20 border-rose-500/40"
@@ -204,7 +273,9 @@ export const AnalysisPipeline: React.FC<AnalysisPipelineProps> = ({
                 }`}
               >
                 <div className="flex items-center justify-between gap-2 mb-1.5">
-                  <span className="text-xs font-bold truncate">{stage.name}</span>
+                  <span className="text-xs font-bold truncate">
+                    {sIdx + 1}. {stage.name}
+                  </span>
                   <span
                     className={`px-2 py-0.5 text-[10px] font-semibold rounded-md border shrink-0 flex items-center gap-1 ${STAGE_BADGE_STYLES[stage.status]}`}
                   >

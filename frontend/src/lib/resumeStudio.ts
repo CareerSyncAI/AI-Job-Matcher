@@ -455,3 +455,101 @@ export function getResumeQualitySummary(score: number | null | undefined): {
   }
   return { label: "Needs ATS Optimization", tone: "rose" };
 }
+
+export interface DimensionExplanation {
+  title: string;
+  description: string;
+  tip: string;
+}
+
+export const ATS_DIMENSION_EXPLANATIONS: Record<string, DimensionExplanation> = {
+  skillsScore: {
+    title: "Keyword & Skill Density",
+    description: "Evaluates standard industry skill terminology and technical vocabulary extracted from your resume against normalized career taxonomies.",
+    tip: "Include canonical tool names, frameworks, and methodologies explicitly rather than vague summaries.",
+  },
+  formattingScore: {
+    title: "Formatting & Readability",
+    description: "Assesses structural parseability: single-column layouts, standard font hierarchy, and absence of tables or graphics that hinder ATS parsers.",
+    tip: "Use clear text headings and standard bullet points. Avoid complex nested multi-column tables.",
+  },
+  impactScore: {
+    title: "Action Verbs & Impact",
+    description: "Measures quantifiable achievements (percentages, revenue, latency, team scale) paired with decisive past-tense action verbs.",
+    tip: "Frame bullet points with the Action + Context + Quantified Result structure.",
+  },
+  sectionScore: {
+    title: "Section Organization",
+    description: "Verifies the presence and naming of expected professional resume sections: Experience, Education, Skills, Contact, and Summary.",
+    tip: "Use standard conventional section headers like 'Work Experience', 'Education', and 'Skills'.",
+  },
+};
+
+export interface PrioritizedIssues {
+  high: ResumeIssueItem[];
+  medium: ResumeIssueItem[];
+  low: ResumeIssueItem[];
+}
+
+export function prioritizeResumeIssues(
+  issues: ResumeIssueItem[] | null | undefined
+): PrioritizedIssues {
+  const result: PrioritizedIssues = { high: [], medium: [], low: [] };
+  if (!Array.isArray(issues)) return result;
+
+  for (const item of issues) {
+    if (!item || typeof item.issue !== "string") continue;
+    const sev = (item.severity || "").toLowerCase();
+    const cat = (item.category || "").toLowerCase();
+
+    if (sev === "critical" || sev === "high" || cat.includes("critical") || cat.includes("missing_section")) {
+      result.high.push(item);
+    } else if (sev === "warning" || sev === "medium") {
+      result.medium.push(item);
+    } else {
+      result.low.push(item);
+    }
+  }
+
+  return result;
+}
+
+export function getSectionGuidance(sectionName: string): { label: string; guidance: string } {
+  const normalized = sectionName.toLowerCase().trim();
+  switch (normalized) {
+    case "experience":
+    case "work experience":
+      return {
+        label: "Experience Section",
+        guidance: "Add a clearly labeled 'Work Experience' or 'Professional Experience' section with company name, job title, employment dates, and bulleted achievements.",
+      };
+    case "education":
+      return {
+        label: "Education Section",
+        guidance: "Include an 'Education' section listing degree title, field of study, institution name, and graduation year.",
+      };
+    case "skills":
+    case "technical skills":
+      return {
+        label: "Skills Section",
+        guidance: "Create a dedicated 'Technical Skills' or 'Core Competencies' section with comma-separated canonical tools and technologies.",
+      };
+    case "contact":
+    case "contact info":
+      return {
+        label: "Contact Information",
+        guidance: "Ensure your email, phone number, location (city/state or remote), and LinkedIn or portfolio URLs are at the top of the resume.",
+      };
+    case "summary":
+    case "professional summary":
+      return {
+        label: "Professional Summary",
+        guidance: "Provide a 2-3 sentence overview highlighting your core domain expertise, years of experience, and primary technical focus.",
+      };
+    default:
+      return {
+        label: sectionName.charAt(0).toUpperCase() + sectionName.slice(1),
+        guidance: `Add a standard '${sectionName}' section heading to help automated parsers index your background.`,
+      };
+  }
+}
