@@ -26,17 +26,17 @@ SECTION_ALIASES = {
         "work experience", "professional experience", "experience", "employment history", "career history",
         "work history", "career overview", "clinical experience", "relevant experience", "accounting experience",
         "professional background", "work background", "professional history", "relevant work experience",
-        "career highlights",
+        "career highlights", "campaign experience", "consulting experience",
     ),
     "education": (
         "education", "academic background", "educational qualifications", "academics",
         "qualifications", "academic history", "academic training", "education and training",
-        "educational background", "degrees and certifications",
+        "educational background", "degrees and certifications", "selected coursework",
     ),
     "projects": (
         "professional projects", "projects", "personal projects", "key projects",
         "academic projects", "portfolio", "selected projects", "technical projects",
-        "project experience",
+        "project experience", "capstone projects", "clinical rotations", "academic and personal projects",
     ),
     "certifications": (
         "professional certifications", "certifications", "certificates", "licenses and certifications",

@@ -251,6 +251,10 @@ async def extract_entities(payload: ExtractEntitiesRequest):
 
     # 2. Experience Extraction
     exp_text = sections.get("experience", text)
+    if "projects" in sections and "experience" not in sections:
+        # When the caller supplied project sections, require a work boundary
+        # before treating dates in the accompanying raw text as employment.
+        exp_text = section_detector.split_sections(text).get("experience", "")
     exp_data = experience_extractor.extract(exp_text)
 
     # 3. Education Extraction
