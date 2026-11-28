@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import json
 import logging
 import math
 import re
@@ -218,6 +219,7 @@ class AIServiceDiagnosticMatcher(BaseSemanticMatcher):
         self.fallback_matcher = fallback_matcher or SublinearTFCosineMatcher()
         self.client_factory = client_factory
         self._cache: dict[str, dict[str, Any]] = {}
+        self._inflight: dict[str, threading.Event] = {}
         self._lock = threading.Lock()
 
     @property
@@ -226,6 +228,24 @@ class AIServiceDiagnosticMatcher(BaseSemanticMatcher):
         if hasattr(self.fallback_matcher, "scoring_matcher_id"):
             return self.fallback_matcher.scoring_matcher_id
         return self.fallback_matcher.__class__.__name__
+
+    @staticmethod
+    def compute_cache_key(candidate_text: str, job_text: str, matcher_id: str) -> str:
+        """Structured, length-delimited cache key generator preventing separator collisions."""
+        c_clean = candidate_text.strip()
+        j_clean = job_text.strip()
+        envelope = json.dumps(
+            {
+                "c_len": len(c_clean),
+                "c": c_clean,
+                "j_len": len(j_clean),
+                "j": j_clean,
+                "m": matcher_id,
+            },
+            sort_keys=True,
+            ensure_ascii=True,
+        )
+        return hashlib.sha256(envelope.encode("utf-8")).hexdigest()
 
     def match(
         self,
@@ -260,14 +280,40 @@ class AIServiceDiagnosticMatcher(BaseSemanticMatcher):
             }
             return self._with_diagnostics(baseline, diagnostics)
 
-        cache_key_material = f"{candidate_text.strip()}:{job_text.strip()}:{self.scoring_matcher_id}"
-        cache_key = hashlib.sha256(cache_key_material.encode("utf-8")).hexdigest()
-        with self._lock:
-            cached_entry = self._cache.get(cache_key)
-        if cached_entry is not None:
-            diagnostics["ai_service"] = copy.deepcopy(cached_entry)
-            return self._with_diagnostics(baseline, diagnostics)
+        cache_key = self.compute_cache_key(candidate_text, job_text, self.scoring_matcher_id)
 
+        # Single-flight request coalescing loop
+        while True:
+            with self._lock:
+                cached_entry = self._cache.get(cache_key)
+                if cached_entry is not None:
+                    diagnostics["ai_service"] = copy.deepcopy(cached_entry)
+                    return self._with_diagnostics(baseline, diagnostics)
+
+                flight_event = self._inflight.get(cache_key)
+                if flight_event is None:
+                    # Current thread assumes responsibility as the evaluation flight leader
+                    flight_event = threading.Event()
+                    self._inflight[cache_key] = flight_event
+                    is_leader = True
+                else:
+                    is_leader = False
+
+            if not is_leader:
+                # Follower thread waits for flight leader to finish
+                flight_event.wait(timeout=self.timeout_seconds + 5.0)
+                with self._lock:
+                    cached_entry = self._cache.get(cache_key)
+                    if cached_entry is not None:
+                        diagnostics["ai_service"] = copy.deepcopy(cached_entry)
+                        return self._with_diagnostics(baseline, diagnostics)
+                # If leader completed with non-cached error, continue loop to attempt fresh evaluation
+                continue
+
+            # Flight leader path: proceed to make outbound network request
+            break
+
+        event = flight_event
         payload = {
             "candidate_profile": {
                 "headline": "",
@@ -316,6 +362,10 @@ class AIServiceDiagnosticMatcher(BaseSemanticMatcher):
                 "reason": type(exc).__name__,
                 "used_for_ranking": False,
             }
+        finally:
+            with self._lock:
+                self._inflight.pop(cache_key, None)
+                event.set()
         return self._with_diagnostics(baseline, diagnostics)
 
     @staticmethod
