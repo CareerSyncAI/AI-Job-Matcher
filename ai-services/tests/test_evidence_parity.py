@@ -19,14 +19,14 @@ def match_both(client, monkeypatch):
     monkeypatch.setattr(engine, "_model", model)
     monkeypatch.setattr(engine, "_get_tokenizer", lambda: None)
 
-    def match(profile):
+    def match(profile, requirement=SKILL):
         results = []
         for method, expected_method in (("baseline", "tf_cosine_baseline"), ("embedding", "sentence_embedding")):
             response = client.post("/api/v1/ai/semantic-match", json={
                 "method": method,
                 "candidate_profile": profile,
                 "job_requisition": {
-                    "title": "Backend Engineer", "required_skills": [SKILL], "preferred_skills": ["Docker"],
+                    "title": "Backend Engineer", "required_skills": [requirement], "preferred_skills": ["Docker"],
                 },
             })
             assert response.status_code == 200
@@ -117,3 +117,37 @@ def test_evidence_parity_alias_disambiguation_and_vendor_attribution(requirement
     )
     row = out["evidence_breakdown"][0]
     assert row["status"] == expected_status
+
+
+@pytest.mark.parametrize(
+    ("text", "status", "verification_type"),
+    [
+        (
+            'Built a dashboard but only cited "security information and event management".',
+            "insufficient_information",
+            "quoted_mention",
+        ),
+        (
+            "No experience with Python, but configured security information and event management tooling.",
+            "supported",
+            "demonstrated_context",
+        ),
+        (
+            "Configured monitoring, but have no experience with security information and event management.",
+            "not_detected",
+            "explicit_negation",
+        ),
+    ],
+)
+def test_multiword_alias_uses_its_own_clause(match_both, text, status, verification_type):
+    row, _ = match_both({"sections": {"experience": text}}, "SIEM")
+    assert (row["status"], row["verification_type"]) == (status, verification_type)
+
+
+@pytest.mark.parametrize(
+    ("requirement", "declaration", "supported"),
+    [("Python", "No Python", False), ("Python", "Learning Python", False), ("Go", "Golang", True)],
+)
+def test_declaration_requires_a_complete_skill_item(match_both, requirement, declaration, supported):
+    row, _ = match_both({"skills": [declaration]}, requirement)
+    assert (row["status"] == "supported") is supported

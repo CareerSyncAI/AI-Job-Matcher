@@ -41,6 +41,9 @@ _THIRD_PARTY = re.compile(
     r"|\bby\s+(?:my|our|the|another)\s+(?:employer|team|company|client|manager|colleague|vendor|contractor)\b",
     re.IGNORECASE,
 )
+_CLAUSE_CONNECTOR = re.compile(r"(?<=\s)(but|however|although|yet|whereas|while|and)(?=\s)", re.IGNORECASE)
+
+
 def unique_skill_items(values: Iterable[str] | None) -> list[str]:
     """Remove case-insensitive duplicate skill labels without altering order."""
     result: list[str] = []
@@ -148,9 +151,15 @@ def _quote_encloses_mention(sentence: str, start: int, end: int) -> bool:
     return False
 
 
-def _clauses(sentence: str) -> list[tuple[str, str]]:
+def _clauses(sentence: str, protected_connectors: set[int]) -> list[tuple[str, str]]:
     """Split contrast clauses and `and` clauses with independent action verbs."""
-    pieces = re.split(r"\s+(but|however|although|yet|whereas|while|and)\s+", sentence, flags=re.IGNORECASE)
+    pieces: list[str] = []
+    start = 0
+    for match in _CLAUSE_CONNECTOR.finditer(sentence):
+        if match.start() not in protected_connectors:
+            pieces.extend((sentence[start:match.start()], match.group()))
+            start = match.end()
+    pieces.append(sentence[start:])
     clauses: list[tuple[str, str]] = []
     connector = ""
     prior_clause = ""
@@ -182,35 +191,44 @@ def classify_skill_evidence(
 
     search_terms = _search_terms_for_requirement(skill)
     patterns = [(term, _requirement_pattern(term)) for term in search_terms]
+    declared_items = unique_skill_items(declared_skills)
     declared = any(
-        pat.search(item)
+        pat.fullmatch(item)
         for _, pat in patterns
-        for item in unique_skill_items(declared_skills)
+        for item in declared_items
     )
+    compound_patterns = [pattern for term, pattern in patterns if _CLAUSE_CONNECTOR.search(term)]
     mentions: list[dict[str, str]] = []
     text = source_text if isinstance(source_text, str) else ""
     text_lower = text.casefold()
     sentences = re.split(r"(?<=[.!?;\n])\s+|[\n;]+", text)
     for sentence in sentences:
-        for clause, connector in _clauses(sentence):
+        # A connector inside a recognized skill name belongs to the mention.
+        # Preserve that name while keeping surrounding clauses independent.
+        protected_connectors = {
+            connector.start()
+            for pattern in compound_patterns
+            for mention in pattern.finditer(sentence)
+            for connector in _CLAUSE_CONNECTOR.finditer(sentence, mention.start(), mention.end())
+        }
+        for clause, connector in _clauses(sentence, protected_connectors):
             seen_spans: set[tuple[int, int]] = set()
             for term, pattern in patterns:
                 if term.casefold() in AMBIGUOUS_SKILLS:
                     contexts = AMBIGUOUS_SKILLS[term.casefold()]["contexts"]
                     if not any(ctx.casefold() in text_lower for ctx in contexts):
                         continue
-                target_text = sentence if " and " in term.casefold() else clause
-                for match in pattern.finditer(target_text):
+                for match in pattern.finditer(clause):
                     span = (match.start(), match.end())
                     if any(s <= span[0] and span[1] <= e for s, e in seen_spans):
                         continue
                     seen_spans.add(span)
                     quote = sentence.strip()[:200]
-                    context = target_text[max(0, match.start() - 80):match.start()] + " " + target_text[match.end():match.end() + 80]
+                    context = clause[max(0, match.start() - 80):match.start()] + " " + clause[match.end():match.end() + 80]
                     negative = _NEGATION.search(context)
                     learning = _LEARNING.search(context)
                     demonstration = _DEMONSTRATION.search(context)
-                    actor_is_third_party = bool(_THIRD_PARTY.search(target_text))
+                    actor_is_third_party = bool(_THIRD_PARTY.search(clause))
                     if negative:
                         status, evidence_type = "not_detected", "explicit_negation"
                     elif _quote_encloses_mention(clause, match.start(), match.end()):

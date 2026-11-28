@@ -51,6 +51,13 @@ def _normalize_heading(value: str) -> str:
 
 
 SECTION_LOOKUP = {_normalize_heading(alias): section for section, aliases in SECTION_ALIASES.items() for alias in aliases}
+
+
+def resolve_section_heading(line: str) -> str | None:
+    """Return the canonical section for a standalone heading."""
+    return SECTION_LOOKUP.get(_normalize_heading(line))
+
+
 _ALIAS_REGEXES = sorted(
     (re.escape(alias).replace(r"\ ", r"[\s._-]+") for aliases in SECTION_ALIASES.values() for alias in aliases),
     key=len,
@@ -96,7 +103,7 @@ class SectionDetector:
         for i in range(len(matches)):
             curr_match = matches[i]
             header_raw = curr_match.group(1).strip(" \t\r\n:：|#•*–—-")
-            sec_key = self._resolve_section_key(header_raw)
+            sec_key = resolve_section_heading(header_raw) or "summary"
 
             chunk_start = curr_match.end()
             chunk_end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
@@ -111,6 +118,3 @@ class SectionDetector:
             for sec, chunks in sections.items()
             if chunks and "\n\n".join(chunks).strip()
         }
-
-    def _resolve_section_key(self, header_str: str) -> str:
-        return SECTION_LOOKUP.get(_normalize_heading(header_str), "summary")

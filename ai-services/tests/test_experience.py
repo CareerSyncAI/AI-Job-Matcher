@@ -86,6 +86,23 @@ def test_long_layout_whitespace_and_near_miss_date(exp_extractor):
     assert entry["organization"] == "Organization"
 
 
+def test_academic_project_dates_do_not_add_professional_tenure(exp_extractor):
+    text = """
+    Academic Projects:
+    Capstone at College | Jan 2020 - Dec 2023
+    Work Experience
+    Part-time Analyst | Apex | Jan 2024 - Dec 2024
+    - Built reconciliations for month-end close.
+    Education
+    Coursework in financial modeling and analytics.
+    """
+    result = exp_extractor.extract(text)
+    [entry] = result["entries"]
+    assert result["total_experience_months"] == 11
+    assert (entry["role_title"], entry["organization"]) == ("Part-time Analyst", "Apex")
+    assert entry["highlights"] == ["Built reconciliations for month-end close."]
+
+
 def test_education_extractor(edu_extractor):
     text = """
     Master of Science in Computer Science, Stanford University (2018 - 2020)

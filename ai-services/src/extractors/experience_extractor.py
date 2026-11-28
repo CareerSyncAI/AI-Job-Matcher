@@ -10,6 +10,8 @@ import re
 from datetime import datetime
 from typing import Any
 
+from src.parsers.section_detector import resolve_section_heading
+
 MONTH_MAP = {
     "jan": 1, "january": 1, "feb": 2, "february": 2, "mar": 3, "march": 3,
     "apr": 4, "april": 4, "may": 5, "jun": 6, "june": 6, "jul": 7, "july": 7,
@@ -46,16 +48,14 @@ class ExperienceExtractor:
         entries: list[dict[str, Any]] = []
         date_intervals: list[tuple[datetime, datetime]] = []
 
-        in_education = False
+        in_experience = True  # Headless input may already be the experience section.
         # Find date range lines and parse surrounding organization and title
         for idx, line in enumerate(lines):
-            clean_lower = line.strip().lower()
-            if re.match(r"^(?:education|academics|academic background|qualifications)\b", clean_lower):
-                in_education = True
-            elif re.match(r"^(?:work experience|professional experience|experience|employment history)\b", clean_lower):
-                in_education = False
-
-            if in_education:
+            heading = resolve_section_heading(line)
+            if heading:
+                in_experience = heading == "experience"
+                continue
+            if not in_experience:
                 continue
 
             match = DATE_RANGE_PATTERN.search(line)
@@ -133,10 +133,10 @@ class ExperienceExtractor:
         current_line = lines[current_idx]
         # Check if title/org are on the same line as the date (e.g. "Software Engineer - Google | 2020 - 2022")
         line_without_date = current_line[:date_match.start()] + current_line[date_match.end():]
-        line_without_date = re.sub(r"[|\-–—]", " ", line_without_date).strip()
+        line_without_date = line_without_date.strip(" \t|-–—")
 
         candidate_line = line_without_date
-        if not candidate_line and current_idx > 0:
+        if not candidate_line and current_idx > 0 and not resolve_section_heading(lines[current_idx - 1]):
             candidate_line = lines[current_idx - 1].strip()
 
         # Match the separator itself. Consuming a leading whitespace run in an
@@ -152,7 +152,7 @@ class ExperienceExtractor:
         highlights = []
         for i in range(start_idx, min(len(lines), start_idx + 4)):
             line = lines[i].strip()
-            if DATE_RANGE_PATTERN.search(line):
+            if resolve_section_heading(line) or DATE_RANGE_PATTERN.search(line):
                 break
             if line.startswith(("-", "•", "*")):
                 highlights.append(line.lstrip("-•* ").strip())
