@@ -11,6 +11,12 @@ import {
   IconMapPin,
 } from "@/components/Icons";
 
+interface JobSkillInput {
+  name: string;
+  required: boolean;
+  min_years?: number;
+}
+
 interface JobPosting {
   id: string;
   title: string;
@@ -21,8 +27,8 @@ interface JobPosting {
   experience_min_years: number;
   education_required: string;
   description: string;
-  status: "draft" | "open" | "closed" | "archived";
-  skills: Array<{ name: string; required: boolean }>;
+  status: "draft" | "open" | "closed" | "archived" | string;
+  skills: JobSkillInput[];
   applicant_count: number;
   created_at: string;
 }
@@ -36,8 +42,9 @@ export default function RecruiterJobsPage() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
 
-  // Modal state
+  // Modal state (create or edit)
   const [modalOpen, setModalOpen] = useState(false);
+  const [editingJobId, setEditingJobId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -50,8 +57,12 @@ export default function RecruiterJobsPage() {
   const [experienceMinYears, setExperienceMinYears] = useState(3);
   const [educationRequired, setEducationRequired] = useState("Bachelor");
   const [description, setDescription] = useState("");
-  const [skillsInput, setSkillsInput] = useState("");
-  const [skillsList, setSkillsList] = useState<string[]>(["Python", "TypeScript"]);
+  const [skillNameInput, setSkillNameInput] = useState("");
+  const [skillRequiredInput, setSkillRequiredInput] = useState(true);
+  const [skillsList, setSkillsList] = useState<JobSkillInput[]>([
+    { name: "Python", required: true },
+    { name: "TypeScript", required: true },
+  ]);
 
   useEffect(() => {
     let isMounted = true;
@@ -72,58 +83,110 @@ export default function RecruiterJobsPage() {
       }
     };
 
-    loadJobs();
+    void loadJobs();
     return () => {
       isMounted = false;
     };
   }, [refreshKey]);
 
+  const handleOpenCreateModal = () => {
+    setEditingJobId(null);
+    setTitle("");
+    setDepartment("");
+    setLocation("");
+    setEmploymentType("Full-time");
+    setWorkArrangement("Remote");
+    setExperienceMinYears(3);
+    setEducationRequired("Bachelor");
+    setDescription("");
+    setSkillNameInput("");
+    setSkillsList([
+      { name: "Python", required: true },
+      { name: "TypeScript", required: true },
+    ]);
+    setFormError(null);
+    setModalOpen(true);
+  };
+
+  const handleOpenEditModal = (job: JobPosting) => {
+    setEditingJobId(job.id);
+    setTitle(job.title);
+    setDepartment(job.department || "");
+    setLocation(job.location || "");
+    setEmploymentType(job.employment_type || "Full-time");
+    setWorkArrangement(job.work_arrangement || "Remote");
+    setExperienceMinYears(job.experience_min_years ?? 0);
+    setEducationRequired(job.education_required || "Bachelor");
+    setDescription(job.description || "");
+    setSkillNameInput("");
+    setSkillsList(job.skills ? [...job.skills] : []);
+    setFormError(null);
+    setModalOpen(true);
+  };
+
   const handleAddSkill = (e: React.KeyboardEvent | React.MouseEvent) => {
     if ("key" in e && e.key !== "Enter") return;
     e.preventDefault();
-    const clean = skillsInput.trim();
-    if (clean && !skillsList.includes(clean)) {
-      setSkillsList([...skillsList, clean]);
-      setSkillsInput("");
+    const clean = skillNameInput.trim();
+    if (clean && !skillsList.some((s) => s.name.toLowerCase() === clean.toLowerCase())) {
+      setSkillsList([...skillsList, { name: clean, required: skillRequiredInput }]);
+      setSkillNameInput("");
+      setSkillRequiredInput(true);
     }
   };
 
-  const handleCreateJob = async (status: "open" | "draft" = "open") => {
-    if (!title || !description) {
-      setFormError("Title and Job Description are required.");
+  const handleRemoveSkill = (skillName: string) => {
+    setSkillsList(skillsList.filter((s) => s.name !== skillName));
+  };
+
+  const handleSaveJob = async (statusOverride?: "open" | "draft") => {
+    if (!title.trim() || !description.trim()) {
+      setFormError("Job title and detailed description are required.");
       return;
     }
     setSubmitting(true);
     setFormError(null);
 
     try {
-      await api.post("/jobs", {
-        title,
-        department: department || undefined,
-        location: location || undefined,
+      const payload = {
+        title: title.trim(),
+        department: department.trim() || undefined,
+        location: location.trim() || undefined,
         employment_type: employmentType,
         work_arrangement: workArrangement,
         experience_min_years: Number(experienceMinYears),
         education_required: educationRequired,
-        description,
-        skills: skillsList.map((s) => ({ name: s, required: true })),
-        status,
-      });
+        description: description.trim(),
+        skills: skillsList.map((s) => ({ name: s.name, required: s.required })),
+        ...(statusOverride ? { status: statusOverride } : {}),
+      };
+
+      if (editingJobId) {
+        // Edit existing job
+        await api.patch(`/jobs/${editingJobId}`, payload);
+      } else {
+        // Create new job
+        await api.post("/jobs", {
+          ...payload,
+          status: statusOverride || "open",
+        });
+      }
+
       setModalOpen(false);
-      // Reset form
-      setTitle("");
-      setDepartment("");
-      setLocation("");
-      setDescription("");
       setRefreshKey((prev) => prev + 1);
     } catch (err: unknown) {
-      setFormError(getApiErrorMessage(err, status === "draft" ? "Failed to save draft." : "Failed to publish job opening."));
+      setFormError(
+        getApiErrorMessage(
+          err,
+          editingJobId ? "Failed to update job requisition." : "Failed to publish job opening."
+        )
+      );
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleStatusChange = async (jobId: string, newStatus: JobPosting["status"]) => {
+  const handleStatusChange = async (jobId: string, newStatus: string) => {
     setActionError(null);
     try {
       await api.patch(`/jobs/${jobId}`, { status: newStatus });
@@ -154,13 +217,13 @@ export default function RecruiterJobsPage() {
               <h1 className="font-display text-2xl font-bold tracking-tight">Job Requisitions Management</h1>
             </div>
             <p className={`text-sm ${isDark ? "text-slate-400" : "text-slate-600"}`}>
-              Publish new roles, configure required skill vectors, and manage active candidate pipelines.
+              Publish, configure, and manage engineering openings. Define required vs. preferred skills for ATS candidate matching.
             </p>
           </div>
 
           <button
             type="button"
-            onClick={() => setModalOpen(true)}
+            onClick={handleOpenCreateModal}
             className="px-5 py-2.5 bg-[#059669] hover:bg-[#047857] text-white text-xs font-semibold rounded-xl transition shadow-md shadow-emerald-600/20 flex items-center gap-2 cursor-pointer self-start sm:self-auto"
           >
             <span>+</span> Post New Job Requisition
@@ -249,7 +312,7 @@ export default function RecruiterJobsPage() {
               onClick={() => setRefreshKey((prev) => prev + 1)}
               className="mt-4 px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold rounded-xl cursor-pointer"
             >
-              Retry
+              Retry Connection
             </button>
           </div>
         ) : jobs.length === 0 ? (
@@ -260,118 +323,198 @@ export default function RecruiterJobsPage() {
           >
             <IconBriefcase size={32} className="mx-auto text-slate-400 mb-3" />
             <h3 className="text-sm font-semibold">No job requisitions created yet</h3>
-            <p className={`text-xs mt-1 ${isDark ? "text-slate-400" : "text-slate-600"}`}>
-              Create your first job posting to start receiving ranked candidate applications.
+            <p className={`text-xs mt-1 max-w-md mx-auto ${isDark ? "text-slate-400" : "text-slate-600"}`}>
+              Your recruiter account currently has no active or draft requisitions. Publish an opening to begin receiving AI-ranked candidate applications.
             </p>
             <button
-              onClick={() => setModalOpen(true)}
-              className="mt-4 px-4 py-2 bg-[#059669] text-white text-xs font-semibold rounded-xl cursor-pointer"
+              onClick={handleOpenCreateModal}
+              className="mt-4 px-5 py-2.5 bg-[#059669] hover:bg-[#047857] text-white text-xs font-semibold rounded-xl transition cursor-pointer"
             >
-              Post Job Opening
+              Post First Requisition
             </button>
           </div>
         ) : (
-          jobs.map((job) => (
-            <div
-              key={job.id}
-              className={`p-6 rounded-2xl border transition-all ${
-                isDark
-                  ? "bg-slate-900 border-slate-800 hover:border-emerald-500/30 text-slate-100 shadow-xs"
-                  : "bg-white border-slate-200 hover:border-emerald-500/40 text-slate-900 shadow-xs"
-              }`}
-            >
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div className="space-y-2">
-                  <div className="flex flex-wrap items-center gap-3">
-                    <Link
-                      href={`/dashboard/recruiter/pipeline?jobId=${job.id}`}
-                      className="font-semibold text-lg hover:text-emerald-500 transition-colors cursor-pointer"
-                    >
-                      {job.title}
-                    </Link>
-                    <select
-                      value={job.status?.toLowerCase() || "open"}
-                      onChange={(e) => handleStatusChange(job.id, e.target.value as JobPosting["status"])}
-                      aria-label={`Status for ${job.title}`}
-                      className={`text-xs font-semibold px-2.5 py-1 rounded-lg border focus:outline-none cursor-pointer ${
-                        job.status?.toLowerCase() === "open"
-                          ? isDark
-                            ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
-                            : "bg-emerald-50 text-emerald-700 border-emerald-200"
-                          : job.status?.toLowerCase() === "draft"
-                          ? isDark
-                            ? "bg-amber-500/10 text-amber-400 border-amber-500/20"
-                            : "bg-amber-50 text-amber-700 border-amber-200"
-                          : isDark
-                          ? "bg-slate-500/10 text-slate-400 border-slate-500/20"
-                          : "bg-slate-100 text-slate-700 border-slate-200"
-                      }`}
-                    >
-                      <option value="open">Open (Active)</option>
-                      <option value="draft">Draft</option>
-                      <option value="closed">Closed</option>
-                      <option value="archived">Archived</option>
-                    </select>
-                  </div>
+          jobs.map((job) => {
+            const isClosed = job.status?.toLowerCase() === "closed";
+            const isDraft = job.status?.toLowerCase() === "draft";
+            const isOpen = job.status?.toLowerCase() === "open";
 
-                  <div className={`flex flex-wrap items-center gap-4 text-xs ${isDark ? "text-slate-400" : "text-slate-600"}`}>
-                    <span className="flex items-center gap-1 font-medium">
-                      <IconBuilding size={14} className={isDark ? "text-emerald-400" : "text-emerald-700"} />
-                      {job.department || "Engineering"}
-                    </span>
-                    <span className="flex items-center gap-1">
-                      <IconMapPin size={14} />
-                      {job.location || "Remote"}
-                    </span>
-                    <span>{job.work_arrangement} • {job.employment_type}</span>
-                    <span>Min {job.experience_min_years} Years Exp</span>
-                  </div>
+            const requiredSkills = (job.skills || []).filter((s) => s.required);
+            const preferredSkills = (job.skills || []).filter((s) => !s.required);
 
-                  {job.skills && job.skills.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5 pt-1">
-                      {job.skills.map((s, idx) => (
-                        <span
-                          key={idx}
-                          className={`px-2.5 py-1 rounded-md text-xs font-medium border ${
-                            isDark
-                              ? "bg-slate-800 border-slate-700/60 text-slate-300"
-                              : "bg-slate-100 border-slate-200 text-slate-700"
-                          }`}
-                        >
-                          {s.name}
-                        </span>
-                      ))}
+            return (
+              <div
+                key={job.id}
+                className={`p-6 rounded-2xl border transition-all ${
+                  isDark
+                    ? "bg-slate-900 border-slate-800 hover:border-emerald-500/30 text-slate-100 shadow-xs"
+                    : "bg-white border-slate-200 hover:border-emerald-500/40 text-slate-900 shadow-xs"
+                }`}
+              >
+                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+                  <div className="space-y-2 flex-1">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <Link
+                        href={`/dashboard/recruiter/pipeline?jobId=${job.id}`}
+                        className="font-semibold text-lg hover:text-emerald-500 transition-colors cursor-pointer"
+                      >
+                        {job.title}
+                      </Link>
+
+                      <span
+                        className={`text-xs font-semibold px-2.5 py-0.5 rounded-md border ${
+                          isOpen
+                            ? isDark
+                              ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
+                              : "bg-emerald-50 text-emerald-700 border-emerald-200"
+                            : isDraft
+                            ? isDark
+                              ? "bg-amber-500/10 text-amber-400 border-amber-500/20"
+                              : "bg-amber-50 text-amber-700 border-amber-200"
+                            : isDark
+                            ? "bg-rose-500/10 text-rose-400 border-rose-500/20"
+                            : "bg-rose-50 text-rose-700 border-rose-200"
+                        }`}
+                      >
+                        {isOpen ? "Open (Active)" : isDraft ? "Draft" : "Closed"}
+                      </span>
                     </div>
-                  )}
-                </div>
 
-                <div className="flex sm:flex-col items-center sm:items-end justify-between gap-3 shrink-0">
-                  <div className="text-left sm:text-right">
-                    <span className={`text-xs font-medium block ${isDark ? "text-slate-400" : "text-slate-600"}`}>Applicants</span>
-                    <span className={`text-2xl font-bold font-mono leading-none ${isDark ? "text-emerald-400" : "text-emerald-700"}`}>
-                      {job.applicant_count || 0}
-                    </span>
+                    <div className={`flex flex-wrap items-center gap-4 text-xs ${isDark ? "text-slate-400" : "text-slate-600"}`}>
+                      <span className="flex items-center gap-1 font-medium">
+                        <IconBuilding size={14} className={isDark ? "text-emerald-400" : "text-emerald-700"} />
+                        {job.department || "Engineering"}
+                      </span>
+                      <span className="flex items-center gap-1">
+                        <IconMapPin size={14} />
+                        {job.location || "Remote"}
+                      </span>
+                      <span>{job.work_arrangement} • {job.employment_type}</span>
+                      <span>Min {job.experience_min_years} Years Exp</span>
+                      {job.education_required && <span>Degree: {job.education_required}</span>}
+                    </div>
+
+                    {/* Skills breakdown */}
+                    <div className="space-y-1 pt-1">
+                      {requiredSkills.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 items-center">
+                          <span className={`text-[11px] font-semibold ${isDark ? "text-emerald-400" : "text-emerald-700"}`}>
+                            Required:
+                          </span>
+                          {requiredSkills.map((s, idx) => (
+                            <span
+                              key={`req-${idx}`}
+                              className={`px-2 py-0.5 rounded-md text-[11px] font-medium border ${
+                                isDark
+                                  ? "bg-emerald-950/40 text-emerald-300 border-emerald-800"
+                                  : "bg-emerald-50 text-emerald-800 border-emerald-300"
+                              }`}
+                            >
+                              {s.name}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      {preferredSkills.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 items-center">
+                          <span className={`text-[11px] font-semibold ${isDark ? "text-slate-400" : "text-slate-500"}`}>
+                            Preferred:
+                          </span>
+                          {preferredSkills.map((s, idx) => (
+                            <span
+                              key={`pref-${idx}`}
+                              className={`px-2 py-0.5 rounded-md text-[11px] font-medium border ${
+                                isDark
+                                  ? "bg-slate-800 border-slate-700 text-slate-300"
+                                  : "bg-slate-100 border-slate-200 text-slate-600"
+                              }`}
+                            >
+                              {s.name}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   </div>
 
-                  <Link
-                    href={`/dashboard/recruiter/pipeline?jobId=${job.id}`}
-                    className="px-4 py-2 rounded-xl text-xs font-semibold bg-[#059669] hover:bg-[#047857] text-white shadow-xs transition inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    View Pipeline →
-                  </Link>
+                  {/* Actions Column */}
+                  <div className="flex sm:flex-col items-center sm:items-end justify-between gap-3 shrink-0 pt-2 sm:pt-0">
+                    <div className="text-left sm:text-right">
+                      <span className={`text-xs font-medium block ${isDark ? "text-slate-400" : "text-slate-600"}`}>Applicants</span>
+                      <span className={`text-2xl font-bold font-mono leading-none ${isDark ? "text-emerald-400" : "text-emerald-700"}`}>
+                        {job.applicant_count || 0}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleOpenEditModal(job)}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                          isDark
+                            ? "bg-slate-950 hover:bg-slate-800 text-slate-300 border-slate-800"
+                            : "bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200"
+                        }`}
+                      >
+                        Edit
+                      </button>
+
+                      {isDraft && (
+                        <button
+                          type="button"
+                          onClick={() => handleStatusChange(job.id, "open")}
+                          className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#059669] hover:bg-[#047857] text-white transition cursor-pointer"
+                        >
+                          Publish
+                        </button>
+                      )}
+
+                      {isOpen && (
+                        <button
+                          type="button"
+                          onClick={() => handleStatusChange(job.id, "closed")}
+                          className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 transition cursor-pointer"
+                        >
+                          Close
+                        </button>
+                      )}
+
+                      {isClosed && (
+                        <button
+                          type="button"
+                          onClick={() => handleStatusChange(job.id, "open")}
+                          className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 transition cursor-pointer"
+                        >
+                          Reopen
+                        </button>
+                      )}
+
+                      <Link
+                        href={`/dashboard/recruiter/pipeline?jobId=${job.id}`}
+                        className="px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-[#059669] hover:bg-[#047857] text-white shadow-xs transition inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        Pipeline →
+                      </Link>
+                    </div>
+                  </div>
                 </div>
               </div>
-            </div>
-          ))
+            );
+          })
         )}
       </div>
 
-      {/* Post Job Modal */}
+      {/* Create / Edit Job Modal */}
       <Modal
         isOpen={modalOpen}
         onClose={() => setModalOpen(false)}
-        title="Create Job Requisition"
-        description="Define role requirements and skill vectors for candidate scoring."
+        title={editingJobId ? "Edit Job Requisition" : "Create Job Requisition"}
+        description={
+          editingJobId
+            ? "Update role requirements, specifications, and skill criteria."
+            : "Define role requirements and skill vectors for deterministic candidate scoring."
+        }
         maxWidth="max-w-2xl"
         className={`max-h-[90vh] overflow-y-auto ${
           isDark ? "bg-slate-900 border-slate-800 text-slate-100" : "bg-white border-slate-200 text-slate-900"
@@ -387,190 +530,211 @@ export default function RecruiterJobsPage() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              handleCreateJob("open");
+              void handleSaveJob();
             }}
             className="space-y-4"
           >
+            <div className="space-y-1.5">
+              <label htmlFor="job-title" className="block text-xs font-medium">Job Title *</label>
+              <input
+                id="job-title"
+                type="text"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="e.g. Senior Backend Engineer"
+                required
+                className={`w-full text-xs rounded-xl p-3 border focus:outline-none focus:border-emerald-500 ${
+                  isDark ? "bg-slate-950 border-slate-800 text-white" : "bg-slate-50 border-slate-200 text-slate-900"
+                }`}
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-1.5">
-                <label htmlFor="job-title" className="block text-xs font-medium">Job Title *</label>
+                <label htmlFor="job-department" className="block text-xs font-medium">Department</label>
                 <input
-                  id="job-title"
+                  id="job-department"
                   type="text"
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  placeholder="e.g. Senior Backend Engineer"
-                  required
+                  value={department}
+                  onChange={(e) => setDepartment(e.target.value)}
+                  placeholder="e.g. Platform Infrastructure"
                   className={`w-full text-xs rounded-xl p-3 border focus:outline-none focus:border-emerald-500 ${
                     isDark ? "bg-slate-950 border-slate-800 text-white" : "bg-slate-50 border-slate-200 text-slate-900"
                   }`}
                 />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="space-y-1.5">
-                  <label htmlFor="job-department" className="block text-xs font-medium">Department</label>
-                  <input
-                    id="job-department"
-                    type="text"
-                    value={department}
-                    onChange={(e) => setDepartment(e.target.value)}
-                    placeholder="e.g. Platform Infrastructure"
-                    className={`w-full text-xs rounded-xl p-3 border focus:outline-none focus:border-emerald-500 ${
-                      isDark ? "bg-slate-950 border-slate-800 text-white" : "bg-slate-50 border-slate-200 text-slate-900"
-                    }`}
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <label htmlFor="job-location" className="block text-xs font-medium">Location</label>
-                  <input
-                    id="job-location"
-                    type="text"
-                    value={location}
-                    onChange={(e) => setLocation(e.target.value)}
-                    placeholder="e.g. San Francisco, CA / Remote"
-                    className={`w-full text-xs rounded-xl p-3 border focus:outline-none focus:border-emerald-500 ${
-                      isDark ? "bg-slate-950 border-slate-800 text-white" : "bg-slate-50 border-slate-200 text-slate-900"
-                    }`}
-                  />
-                </div>
+              <div className="space-y-1.5">
+                <label htmlFor="job-location" className="block text-xs font-medium">Location</label>
+                <input
+                  id="job-location"
+                  type="text"
+                  value={location}
+                  onChange={(e) => setLocation(e.target.value)}
+                  placeholder="e.g. San Francisco, CA / Remote"
+                  className={`w-full text-xs rounded-xl p-3 border focus:outline-none focus:border-emerald-500 ${
+                    isDark ? "bg-slate-950 border-slate-800 text-white" : "bg-slate-50 border-slate-200 text-slate-900"
+                  }`}
+                />
               </div>
+            </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="space-y-1.5">
-                  <label htmlFor="job-work-arrangement" className="block text-xs font-medium">Work Arrangement</label>
-                  <select
-                    id="job-work-arrangement"
-                    value={workArrangement}
-                    onChange={(e) => setWorkArrangement(e.target.value)}
-                    className={`w-full text-xs rounded-xl p-3 border focus:outline-none focus:border-emerald-500 ${
-                      isDark ? "bg-slate-950 border-slate-800 text-white" : "bg-slate-50 border-slate-200 text-slate-900"
-                    }`}
-                  >
-                    <option value="Remote">Remote</option>
-                    <option value="Hybrid">Hybrid</option>
-                    <option value="Onsite">On-site</option>
-                  </select>
-                </div>
-
-                <div className="space-y-1.5">
-                  <label htmlFor="job-employment-type" className="block text-xs font-medium">Employment Type</label>
-                  <select
-                    id="job-employment-type"
-                    value={employmentType}
-                    onChange={(e) => setEmploymentType(e.target.value)}
-                    className={`w-full text-xs rounded-xl p-3 border focus:outline-none focus:border-emerald-500 ${
-                      isDark ? "bg-slate-950 border-slate-800 text-white" : "bg-slate-50 border-slate-200 text-slate-900"
-                    }`}
-                  >
-                    <option value="Full-time">Full-time</option>
-                    <option value="Contract">Contract</option>
-                    <option value="Part-time">Part-time</option>
-                  </select>
-                </div>
-
-                <div className="space-y-1.5">
-                  <label htmlFor="job-exp-min" className="block text-xs font-medium">Min Experience (Years)</label>
-                  <input
-                    id="job-exp-min"
-                    type="number"
-                    min={0}
-                    value={experienceMinYears}
-                    onChange={(e) => setExperienceMinYears(Number(e.target.value))}
-                    className={`w-full text-xs rounded-xl p-3 border focus:outline-none focus:border-emerald-500 ${
-                      isDark ? "bg-slate-950 border-slate-800 text-white" : "bg-slate-50 border-slate-200 text-slate-900"
-                    }`}
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <label htmlFor="job-education-level" className="block text-xs font-medium">Education Level</label>
-                  <select
-                    id="job-education-level"
-                    value={educationRequired}
-                    onChange={(e) => setEducationRequired(e.target.value)}
-                    className={`w-full text-xs rounded-xl p-3 border focus:outline-none focus:border-emerald-500 ${
-                      isDark ? "bg-slate-950 border-slate-800 text-white" : "bg-slate-50 border-slate-200 text-slate-900"
-                    }`}
-                  >
-                    <option value="Bachelor">Bachelor&apos;s Degree</option>
-                    <option value="Master">Master&apos;s Degree</option>
-                    <option value="Doctorate">Doctorate / PhD</option>
-                    <option value="Associate">Associate Degree / Diploma</option>
-                    <option value="Any">Any Level</option>
-                  </select>
-                </div>
-              </div>
-
-              {/* Required Skills Matrix */}
-              <div className="space-y-2">
-                <label htmlFor="job-skills-input" className="block text-xs font-medium">Required Skill Competencies</label>
-                <div className="flex gap-2">
-                  <input
-                    id="job-skills-input"
-                    type="text"
-                    value={skillsInput}
-                    onChange={(e) => setSkillsInput(e.target.value)}
-                    onKeyDown={handleAddSkill}
-                    placeholder="Type skill (e.g. Python) and press Enter"
-                    className={`flex-1 text-xs rounded-xl p-2.5 border focus:outline-none focus:border-emerald-500 ${
-                      isDark ? "bg-slate-950 border-slate-800 text-white" : "bg-slate-50 border-slate-200 text-slate-900"
-                    }`}
-                  />
-                  <button
-                    type="button"
-                    onClick={handleAddSkill}
-                    className="px-4 py-2 bg-slate-800 text-white text-xs font-semibold rounded-xl"
-                  >
-                    Add
-                  </button>
-                </div>
-                <div className="flex flex-wrap gap-2 pt-1">
-                  {skillsList.map((skill) => (
-                    <span
-                      key={skill}
-                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-emerald-500/10 text-emerald-400 text-xs border border-emerald-500/20"
-                    >
-                      {skill}
-                      <button
-                        type="button"
-                        onClick={() => setSkillsList(skillsList.filter((s) => s !== skill))}
-                        className="hover:text-rose-400 cursor-pointer"
-                      >
-                        ×
-                      </button>
-                    </span>
-                  ))}
-                </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="space-y-1.5">
+                <label htmlFor="job-work-arrangement" className="block text-xs font-medium">Work Arrangement</label>
+                <select
+                  id="job-work-arrangement"
+                  value={workArrangement}
+                  onChange={(e) => setWorkArrangement(e.target.value)}
+                  className={`w-full text-xs rounded-xl p-3 border focus:outline-none focus:border-emerald-500 ${
+                    isDark ? "bg-slate-950 border-slate-800 text-white" : "bg-slate-50 border-slate-200 text-slate-900"
+                  }`}
+                >
+                  <option value="Remote">Remote</option>
+                  <option value="Hybrid">Hybrid</option>
+                  <option value="Onsite">On-site</option>
+                </select>
               </div>
 
               <div className="space-y-1.5">
-                <label htmlFor="job-desc-textarea" className="block text-xs font-medium">Job Description &amp; Responsibilities *</label>
-                <textarea
-                  id="job-desc-textarea"
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  rows={4}
-                  required
-                  placeholder="Outline key requirements, technical stack, and responsibilities..."
-                  className={`w-full text-xs rounded-xl p-3 border focus:outline-none focus:border-emerald-500 resize-none ${
+                <label htmlFor="job-employment-type" className="block text-xs font-medium">Employment Type</label>
+                <select
+                  id="job-employment-type"
+                  value={employmentType}
+                  onChange={(e) => setEmploymentType(e.target.value)}
+                  className={`w-full text-xs rounded-xl p-3 border focus:outline-none focus:border-emerald-500 ${
+                    isDark ? "bg-slate-950 border-slate-800 text-white" : "bg-slate-50 border-slate-200 text-slate-900"
+                  }`}
+                >
+                  <option value="Full-time">Full-time</option>
+                  <option value="Contract">Contract</option>
+                  <option value="Part-time">Part-time</option>
+                </select>
+              </div>
+
+              <div className="space-y-1.5">
+                <label htmlFor="job-exp-min" className="block text-xs font-medium">Min Experience (Years)</label>
+                <input
+                  id="job-exp-min"
+                  type="number"
+                  min={0}
+                  value={experienceMinYears}
+                  onChange={(e) => setExperienceMinYears(Number(e.target.value))}
+                  className={`w-full text-xs rounded-xl p-3 border focus:outline-none focus:border-emerald-500 ${
                     isDark ? "bg-slate-950 border-slate-800 text-white" : "bg-slate-50 border-slate-200 text-slate-900"
                   }`}
                 />
               </div>
 
-              <div className="flex items-center justify-end gap-3 pt-3">
-                <button
-                  type="button"
-                  onClick={() => setModalOpen(false)}
-                  className="px-4 py-2.5 rounded-xl text-xs font-semibold bg-slate-800 text-slate-300 hover:bg-slate-700 cursor-pointer"
+              <div className="space-y-1.5">
+                <label htmlFor="job-education-level" className="block text-xs font-medium">Education Level</label>
+                <select
+                  id="job-education-level"
+                  value={educationRequired}
+                  onChange={(e) => setEducationRequired(e.target.value)}
+                  className={`w-full text-xs rounded-xl p-3 border focus:outline-none focus:border-emerald-500 ${
+                    isDark ? "bg-slate-950 border-slate-800 text-white" : "bg-slate-50 border-slate-200 text-slate-900"
+                  }`}
                 >
-                  Cancel
-                </button>
+                  <option value="Bachelor">Bachelor&apos;s Degree</option>
+                  <option value="Master">Master&apos;s Degree</option>
+                  <option value="Doctorate">Doctorate / PhD</option>
+                  <option value="Associate">Associate Degree / Diploma</option>
+                  <option value="Any">Any Level</option>
+                </select>
+              </div>
+            </div>
+
+            {/* Skills Matrix with Required / Preferred toggle */}
+            <div className="space-y-2">
+              <label htmlFor="job-skills-input" className="block text-xs font-medium">
+                Skill Prerequisites (Required &amp; Preferred)
+              </label>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  id="job-skills-input"
+                  type="text"
+                  value={skillNameInput}
+                  onChange={(e) => setSkillNameInput(e.target.value)}
+                  onKeyDown={handleAddSkill}
+                  placeholder="Type skill name (e.g. Python, Docker, PyTorch)"
+                  className={`flex-1 text-xs rounded-xl p-2.5 border focus:outline-none focus:border-emerald-500 ${
+                    isDark ? "bg-slate-950 border-slate-800 text-white" : "bg-slate-50 border-slate-200 text-slate-900"
+                  }`}
+                />
+                <div className="flex items-center gap-2">
+                  <label className="flex items-center gap-1.5 text-xs cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={skillRequiredInput}
+                      onChange={(e) => setSkillRequiredInput(e.target.checked)}
+                      className="rounded text-emerald-600 focus:ring-emerald-500"
+                    />
+                    <span className={isDark ? "text-slate-300" : "text-slate-700"}>Required</span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={handleAddSkill}
+                    className="px-4 py-2 bg-slate-800 text-white text-xs font-semibold rounded-xl hover:bg-slate-700 transition"
+                  >
+                    Add Skill
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-2 pt-1">
+                {skillsList.map((skill) => (
+                  <span
+                    key={skill.name}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs border ${
+                      skill.required
+                        ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
+                        : "bg-slate-800 text-slate-300 border-slate-700"
+                    }`}
+                  >
+                    <span>
+                      {skill.name} {skill.required ? "(Required)" : "(Preferred)"}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveSkill(skill.name)}
+                      className="hover:text-rose-400 cursor-pointer font-bold ml-0.5"
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label htmlFor="job-desc-textarea" className="block text-xs font-medium">Job Description &amp; Responsibilities *</label>
+              <textarea
+                id="job-desc-textarea"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                rows={4}
+                required
+                placeholder="Outline key requirements, technical stack, and responsibilities..."
+                className={`w-full text-xs rounded-xl p-3 border focus:outline-none focus:border-emerald-500 resize-none ${
+                  isDark ? "bg-slate-950 border-slate-800 text-white" : "bg-slate-50 border-slate-200 text-slate-900"
+                }`}
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-3 pt-3">
+              <button
+                type="button"
+                onClick={() => setModalOpen(false)}
+                className="px-4 py-2.5 rounded-xl text-xs font-semibold bg-slate-800 text-slate-300 hover:bg-slate-700 cursor-pointer"
+              >
+                Cancel
+              </button>
+              {!editingJobId && (
                 <button
                   type="button"
                   disabled={submitting}
-                  onClick={() => handleCreateJob("draft")}
+                  onClick={() => void handleSaveJob("draft")}
                   className={`px-4 py-2.5 rounded-xl text-xs font-semibold border transition cursor-pointer ${
                     isDark
                       ? "bg-slate-900 border-slate-700 text-amber-400 hover:bg-slate-800"
@@ -579,17 +743,22 @@ export default function RecruiterJobsPage() {
                 >
                   Save as Draft
                 </button>
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="px-6 py-2.5 bg-[#059669] hover:bg-[#047857] text-white text-xs font-semibold rounded-xl transition shadow-md shadow-emerald-600/20 cursor-pointer"
-                >
-                  {submitting ? "Publishing..." : "Publish Requisition"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </Modal>
+              )}
+              <button
+                type="submit"
+                disabled={submitting}
+                className="px-6 py-2.5 bg-[#059669] hover:bg-[#047857] text-white text-xs font-semibold rounded-xl transition shadow-md shadow-emerald-600/20 cursor-pointer"
+              >
+                {submitting
+                  ? "Saving..."
+                  : editingJobId
+                  ? "Save Changes"
+                  : "Publish Requisition"}
+              </button>
+            </div>
+          </form>
+        </div>
+      </Modal>
     </div>
   );
 }

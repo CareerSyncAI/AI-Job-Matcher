@@ -4,7 +4,13 @@ import React, { useState, useEffect, useRef, Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import api, { getApiErrorMessage } from "@/lib/api";
-import { APPLICATION_STATUS_LABELS, NEXT_APPLICATION_STATUS, normalizeApplicationStatus, type ApplicationStatus } from "@/lib/applicationStatus";
+import {
+  APPLICATION_STATUS_LABELS,
+  NEXT_APPLICATION_STATUS,
+  canTransitionStatus,
+  normalizeApplicationStatus,
+  type ApplicationStatus,
+} from "@/lib/applicationStatus";
 import { useTheme } from "@/lib/theme";
 import { Modal } from "@/components/Modal";
 import {
@@ -77,13 +83,17 @@ function RecruiterCandidatesContent() {
   const [uploadingResume, setUploadingResume] = useState(false);
   const [savingApplicationId, setSavingApplicationId] = useState<string | null>(null);
   const [uploadFeedback, setUploadFeedback] = useState<{ type: "success" | "error"; message: string } | null>(null);
+  const [noteInput, setNoteInput] = useState("");
+  const [savingNote, setSavingNote] = useState(false);
 
   // Fetch recruiter's jobs on mount
   useEffect(() => {
+    let isMounted = true;
     const fetchJobs = async () => {
       try {
         setLoading(true);
         const res = await api.get("/jobs");
+        if (!isMounted) return;
         const jobsList: JobSummary[] = Array.isArray(res.data) ? res.data : [];
         setJobs(jobsList);
         if (jobsList.length > 0) {
@@ -94,13 +104,17 @@ function RecruiterCandidatesContent() {
           setCandidates([]);
         }
       } catch (err) {
+        if (!isMounted) return;
         console.error("Failed to load recruiter jobs:", err);
         setFetchError("Unable to load recruiter requisitions from the server.");
       } finally {
-        setLoading(false);
+        if (isMounted) setLoading(false);
       }
     };
-    fetchJobs();
+    void fetchJobs();
+    return () => {
+      isMounted = false;
+    };
   }, [requestedJobId]);
 
   // Fetch candidate applications whenever selectedJobId changes
@@ -116,10 +130,12 @@ function RecruiterCandidatesContent() {
         const res = await api.get(`/jobs/${selectedJobId}/candidates`);
         if (isMounted) {
           const list: CandidateCardDTO[] = Array.isArray(res.data) ? res.data : [];
-          setCandidates(list.map((candidate) => ({
-            ...candidate,
-            status: normalizeApplicationStatus(candidate.status) || candidate.status,
-          })));
+          setCandidates(
+            list.map((candidate) => ({
+              ...candidate,
+              status: normalizeApplicationStatus(candidate.status) || candidate.status,
+            }))
+          );
         }
       } catch (err) {
         console.error("Failed to load job candidates:", err);
@@ -132,7 +148,7 @@ function RecruiterCandidatesContent() {
         }
       }
     };
-    fetchCandidates();
+    void fetchCandidates();
 
     return () => {
       isMounted = false;
@@ -164,27 +180,29 @@ function RecruiterCandidatesContent() {
     return true;
   });
 
-  const toggleShortlist = async (candidate: CandidateCardDTO) => {
-    const currentStatus = normalizeApplicationStatus(candidate.status);
-    const newStatus = currentStatus ? NEXT_APPLICATION_STATUS[currentStatus] : undefined;
-    if (!newStatus || savingApplicationId) return;
+  const handleStatusTransition = async (candidate: CandidateCardDTO, targetStatus: ApplicationStatus) => {
+    if (!canTransitionStatus(candidate.status, targetStatus) || savingApplicationId) return;
+
     setSavingApplicationId(candidate.application_id);
     setUploadFeedback(null);
     try {
       await api.patch(`/applications/${candidate.application_id}/status`, {
-        status: newStatus,
+        status: targetStatus,
       });
       setCandidates((prev) =>
         prev.map((c) =>
-          c.application_id === candidate.application_id ? { ...c, status: newStatus } : c
+          c.application_id === candidate.application_id ? { ...c, status: targetStatus } : c
         )
       );
       if (selectedCandidate?.application_id === candidate.application_id) {
-        setSelectedCandidate({ ...selectedCandidate, status: newStatus });
+        setSelectedCandidate({ ...selectedCandidate, status: targetStatus });
       }
     } catch (err) {
       console.error("Failed to update candidate status:", err);
-      setUploadFeedback({ type: "error", message: getApiErrorMessage(err, "The application status could not be updated. Refresh and try again.") });
+      setUploadFeedback({
+        type: "error",
+        message: getApiErrorMessage(err, "The application status could not be updated. Please try again."),
+      });
     } finally {
       setSavingApplicationId(null);
     }
@@ -258,10 +276,39 @@ function RecruiterCandidatesContent() {
     }
   };
 
+  const handleAddNote = async (candidate: CandidateCardDTO) => {
+    if (!noteInput.trim()) return;
+    try {
+      setSavingNote(true);
+      await api.post(`/applications/${candidate.application_id}/notes`, {
+        body: noteInput.trim(),
+      });
+      const updatedNotes = candidate.recruiterNotes
+        ? `${candidate.recruiterNotes}\n• ${noteInput.trim()}`
+        : noteInput.trim();
+
+      setCandidates((prev) =>
+        prev.map((c) =>
+          c.application_id === candidate.application_id
+            ? { ...c, recruiterNotes: updatedNotes }
+            : c
+        )
+      );
+      if (selectedCandidate?.application_id === candidate.application_id) {
+        setSelectedCandidate({ ...selectedCandidate, recruiterNotes: updatedNotes });
+      }
+      setNoteInput("");
+    } catch (err) {
+      console.error("Failed to save note:", err);
+    } finally {
+      setSavingNote(false);
+    }
+  };
+
   const shortlistedCount = candidates.filter((c) => c.status === "shortlisted").length;
 
   return (
-    <div className="space-y-8 animate-fadeIn max-w-6xl mx-auto">
+    <div className="space-y-8 animate-fadeIn max-w-6xl mx-auto font-sans">
       {/* Header Banner */}
       <div
         className={`p-6 sm:p-8 rounded-2xl border transition-all relative overflow-hidden ${
@@ -293,6 +340,20 @@ function RecruiterCandidatesContent() {
             </div>
           </div>
         </div>
+      </div>
+
+      {/* Recruiter Evaluation Transparency Notice */}
+      <div
+        className={`p-4 rounded-xl border text-xs flex items-center justify-between gap-3 ${
+          isDark
+            ? "bg-slate-900/60 border-slate-800 text-slate-300"
+            : "bg-slate-50 border-slate-200 text-slate-700"
+        }`}
+      >
+        <p>
+          <span className="font-semibold text-emerald-500">Deterministic Match Index: </span>
+          Scores represent algorithmic requirement alignment against the job specification. Hiring decisions remain the sole discretion of the hiring team.
+        </p>
       </div>
 
       {/* Job Requisition Selector */}
@@ -352,7 +413,7 @@ function RecruiterCandidatesContent() {
       <input
         type="file"
         ref={fileInputRef}
-        onChange={handleUploadResume}
+        onChange={(e) => void handleUploadResume(e)}
         accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         className="hidden"
       />
@@ -373,7 +434,7 @@ function RecruiterCandidatesContent() {
           <button
             type="button"
             onClick={() => setUploadFeedback(null)}
-            className="text-current opacity-70 hover:opacity-100 font-bold"
+            className="text-current opacity-70 hover:opacity-100 font-bold cursor-pointer"
           >
             ✕
           </button>
@@ -466,7 +527,11 @@ function RecruiterCandidatesContent() {
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           {filteredCandidates.map((candidate) => {
-            const isShortlisted = candidate.status === "shortlisted";
+            const currentStatus = candidate.status as ApplicationStatus;
+            const nextStatus = NEXT_APPLICATION_STATUS[currentStatus];
+            const canAdvance = !!nextStatus && canTransitionStatus(candidate.status, nextStatus);
+            const canReject = canTransitionStatus(candidate.status, "rejected");
+
             return (
               <div
                 key={candidate.id}
@@ -491,7 +556,7 @@ function RecruiterCandidatesContent() {
                     </div>
 
                     <div className="text-right shrink-0">
-                      <span className={`text-xs font-medium block ${isDark ? "text-slate-400" : "text-slate-600"}`}>Deterministic Match</span>
+                      <span className={`text-xs font-medium block ${isDark ? "text-slate-400" : "text-slate-600"}`}>Match Score</span>
                       <span className={`text-2xl font-bold font-mono leading-none ${isDark ? "text-emerald-400" : "text-emerald-700"}`}>{candidate.matchScore}%</span>
                     </div>
                   </div>
@@ -505,7 +570,7 @@ function RecruiterCandidatesContent() {
                     <span className={`px-2.5 py-0.5 rounded-full text-xs font-semibold border capitalize ${
                       isDark ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20" : "bg-emerald-50 text-emerald-700 border-emerald-200"
                     }`}>
-                      {candidate.status?.replace("_", " ") || "Under Review"}
+                      {APPLICATION_STATUS_LABELS[candidate.status as ApplicationStatus] || candidate.status}
                     </span>
                   </div>
 
@@ -546,11 +611,11 @@ function RecruiterCandidatesContent() {
                   </div>
                 </div>
 
-                <div className={`flex items-center gap-3 pt-3 border-t ${isDark ? "border-slate-800" : "border-slate-200"}`}>
+                <div className={`flex flex-wrap items-center gap-2 pt-3 border-t ${isDark ? "border-slate-800" : "border-slate-200"}`}>
                   <button
                     type="button"
                     onClick={() => setSelectedCandidate(candidate)}
-                    className={`flex-1 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                    className={`flex-1 py-2 px-3 rounded-xl text-xs font-semibold border transition cursor-pointer ${
                       isDark
                         ? "bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-200"
                         : "bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-700"
@@ -558,18 +623,30 @@ function RecruiterCandidatesContent() {
                   >
                     View Evaluation &amp; Evidence
                   </button>
-                  <button
-                    type="button"
-                    disabled={!NEXT_APPLICATION_STATUS[candidate.status as ApplicationStatus] || savingApplicationId !== null}
-                    onClick={() => toggleShortlist(candidate)}
-                    className="px-4 py-2 rounded-xl text-xs font-semibold transition cursor-pointer bg-[#059669] hover:bg-[#047857] text-white shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    {savingApplicationId === candidate.application_id
-                      ? "Saving…"
-                      : NEXT_APPLICATION_STATUS[candidate.status as ApplicationStatus]
-                        ? `Advance to ${APPLICATION_STATUS_LABELS[NEXT_APPLICATION_STATUS[candidate.status as ApplicationStatus]!]}`
-                        : isShortlisted ? "✓ Shortlisted" : "Pipeline complete"}
-                  </button>
+
+                  {canAdvance && nextStatus && (
+                    <button
+                      type="button"
+                      disabled={savingApplicationId !== null}
+                      onClick={() => void handleStatusTransition(candidate, nextStatus)}
+                      className="px-3.5 py-2 rounded-xl text-xs font-semibold transition cursor-pointer bg-[#059669] hover:bg-[#047857] text-white shadow-sm disabled:opacity-50"
+                    >
+                      {savingApplicationId === candidate.application_id
+                        ? "Saving…"
+                        : `Advance to ${APPLICATION_STATUS_LABELS[nextStatus]}`}
+                    </button>
+                  )}
+
+                  {canReject && (
+                    <button
+                      type="button"
+                      disabled={savingApplicationId !== null}
+                      onClick={() => void handleStatusTransition(candidate, "rejected")}
+                      className="px-3 py-2 rounded-xl text-xs font-semibold transition cursor-pointer bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/20 disabled:opacity-50"
+                    >
+                      Reject
+                    </button>
+                  )}
                 </div>
               </div>
             );
@@ -577,12 +654,16 @@ function RecruiterCandidatesContent() {
         </div>
       )}
 
-      {/* Candidate Profile / Evidence Modal */}
+      {/* Candidate Profile / Evidence Modal with Recruiter Notes */}
       <Modal
         isOpen={!!selectedCandidate}
         onClose={() => setSelectedCandidate(null)}
         title={selectedCandidate?.name}
-        description={selectedCandidate ? `${selectedCandidate.currentRole || "Candidate"} • ${selectedCandidate.location || "Location Not Provided"}` : undefined}
+        description={
+          selectedCandidate
+            ? `${selectedCandidate.currentRole || "Candidate"} • ${selectedCandidate.location || "Location Not Provided"}`
+            : undefined
+        }
         maxWidth="max-w-2xl"
         className={`max-h-[90vh] overflow-y-auto ${
           isDark ? "bg-slate-900 border-slate-800 text-slate-100" : "bg-white border-slate-200 text-slate-900"
@@ -602,6 +683,7 @@ function RecruiterCandidatesContent() {
                 </button>
               </div>
             )}
+
             {/* Score Breakdown Cards */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <div className={`p-3.5 rounded-xl border text-center ${isDark ? "bg-slate-950 border-slate-800" : "bg-slate-50 border-slate-200"}`}>
@@ -668,26 +750,76 @@ function RecruiterCandidatesContent() {
               )}
             </div>
 
-            <div className="pt-2 flex justify-end gap-3 border-t border-slate-800">
+            {/* Recruiter Notes Section */}
+            <div className={`space-y-2 border-t pt-3 ${isDark ? "border-slate-800" : "border-slate-200"}`}>
+              <span className={`text-xs font-semibold block ${isDark ? "text-slate-300" : "text-slate-700"}`}>
+                Recruiter Evaluation Notes:
+              </span>
+              {selectedCandidate.recruiterNotes ? (
+                <div className={`p-3 rounded-xl border text-xs whitespace-pre-line ${
+                  isDark ? "bg-slate-950 border-slate-800 text-slate-300" : "bg-slate-50 border-slate-200 text-slate-700"
+                }`}>
+                  {selectedCandidate.recruiterNotes}
+                </div>
+              ) : (
+                <p className="text-xs text-slate-500 italic">No notes recorded yet for this applicant.</p>
+              )}
+
+              <div className="flex gap-2 pt-2">
+                <input
+                  type="text"
+                  value={noteInput}
+                  onChange={(e) => setNoteInput(e.target.value)}
+                  placeholder="Record evaluation observation or interview note..."
+                  aria-label="Add recruiter evaluation note"
+                  className={`flex-1 text-xs rounded-xl px-3 py-2 border focus:outline-none focus:border-emerald-500 ${
+                    isDark ? "bg-slate-950 border-slate-800 text-slate-100 placeholder:text-slate-600" : "bg-slate-50 border-slate-200 text-slate-900 placeholder:text-slate-400"
+                  }`}
+                />
+                <button
+                  type="button"
+                  disabled={savingNote || !noteInput.trim()}
+                  onClick={() => void handleAddNote(selectedCandidate)}
+                  className="px-4 py-2 bg-[#059669] hover:bg-[#047857] disabled:opacity-50 text-white text-xs font-semibold rounded-xl cursor-pointer"
+                >
+                  {savingNote ? "Saving..." : "Add Note"}
+                </button>
+              </div>
+            </div>
+
+            <div className={`pt-2 flex justify-end gap-3 border-t ${isDark ? "border-slate-800" : "border-slate-200"}`}>
               <button
                 type="button"
                 onClick={() => setSelectedCandidate(null)}
-                className="px-4 py-2 rounded-xl text-xs font-semibold bg-slate-800 text-slate-300 hover:bg-slate-700"
+                className="px-4 py-2 rounded-xl text-xs font-semibold bg-slate-800 text-slate-300 hover:bg-slate-700 cursor-pointer"
               >
                 Close
               </button>
-              {NEXT_APPLICATION_STATUS[selectedCandidate.status as ApplicationStatus] && (
-                <button
-                  type="button"
-                  disabled={savingApplicationId !== null}
-                  onClick={() => toggleShortlist(selectedCandidate)}
-                  className="px-5 py-2 bg-[#059669] hover:bg-[#047857] text-white text-xs font-semibold rounded-xl disabled:opacity-50"
-                >
-                  {savingApplicationId === selectedCandidate.application_id
-                    ? "Saving…"
-                    : `Advance to ${APPLICATION_STATUS_LABELS[NEXT_APPLICATION_STATUS[selectedCandidate.status as ApplicationStatus]!]}`}
-                </button>
-              )}
+              {NEXT_APPLICATION_STATUS[selectedCandidate.status as ApplicationStatus] &&
+                canTransitionStatus(
+                  selectedCandidate.status,
+                  NEXT_APPLICATION_STATUS[selectedCandidate.status as ApplicationStatus]!
+                ) && (
+                  <button
+                    type="button"
+                    disabled={savingApplicationId !== null}
+                    onClick={() =>
+                      void handleStatusTransition(
+                        selectedCandidate,
+                        NEXT_APPLICATION_STATUS[selectedCandidate.status as ApplicationStatus]!
+                      )
+                    }
+                    className="px-5 py-2 bg-[#059669] hover:bg-[#047857] text-white text-xs font-semibold rounded-xl disabled:opacity-50 cursor-pointer"
+                  >
+                    {savingApplicationId === selectedCandidate.application_id
+                      ? "Saving…"
+                      : `Advance to ${
+                          APPLICATION_STATUS_LABELS[
+                            NEXT_APPLICATION_STATUS[selectedCandidate.status as ApplicationStatus]!
+                          ]
+                        }`}
+                  </button>
+                )}
             </div>
           </div>
         )}
