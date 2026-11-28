@@ -2,22 +2,41 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 from uuid import uuid4
 
 # Set deterministic fallback environment variables before application imports
 os.environ.setdefault("CAREERSYNC_JWT_SECRET", "seed_dev_secret_key_at_least_32_bytes_long!!")
 os.environ.setdefault("CAREERSYNC_ENVIRONMENT", "development")
 
-if "CAREERSYNC_DATABASE_URL" not in os.environ:
-    try:
-        import socket
-        with socket.create_connection(("localhost", 5432), timeout=0.5):
-            pass
-    except (OSError, TimeoutError):
-        os.environ["CAREERSYNC_DATABASE_URL"] = "sqlite:///careersync_demo.db"
+from sqlalchemy import text
 
+from app.core.config import get_settings
 from app.db.base import Base
 from app.db.session import SessionLocal, engine
+
+
+def _sanitize_db_url(url: str) -> str:
+    """Mask credentials in database URL for safe diagnostic logging."""
+    return re.sub(r"://([^:@]+):([^@]+)@", r"://\1:***@", url)
+
+
+def verify_and_get_db_target() -> str:
+    settings = get_settings()
+    target_url = settings.database_url
+    sanitized = _sanitize_db_url(target_url)
+
+    # Strictly verify connectivity. Refuse arbitrary fallback to unintended database files.
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+    except Exception as exc:
+        raise RuntimeError(
+            f"Configured database ({sanitized}) is unreachable: {exc}. "
+            "Refusing to write demonstration data to arbitrary fallback or unconfigured location."
+        ) from exc
+
+    return sanitized
 from app.models.entities import (
     Application,
     CandidateProfile,
@@ -35,11 +54,14 @@ from app.services.evaluation import EvaluationService
 
 
 def seed_database() -> None:
+    sanitized_url = verify_and_get_db_target()
+    print(f"[*] Verified target database: {sanitized_url}")
+    print("[*] Seeding CareerSync AI database with deterministic demo data...")
+
     # Ensure tables exist in development / test environments
     Base.metadata.create_all(bind=engine)
 
     db = SessionLocal()
-    print("[*] Seeding CareerSync AI database with deterministic demo data...")
     password_hash = hash_password("Password123456!")
 
     # 1. Recruiters across Multiple Domains

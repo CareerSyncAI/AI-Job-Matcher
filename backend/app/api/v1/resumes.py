@@ -12,6 +12,7 @@ from fastapi import (
     File,
     HTTPException,
     Request,
+    Response,
     UploadFile,
     status,
 )
@@ -22,7 +23,15 @@ from app.api.deps import get_current_user, get_recruiter_profile
 from app.core.config import get_settings
 from app.core.logging import mask_email
 from app.db.session import SessionLocal, get_db
-from app.models.entities import Application, CandidateProfile, Job, RecruiterProfile, Resume, User
+from app.models.entities import (
+    Application,
+    CandidateProfile,
+    Job,
+    RecruiterProfile,
+    Resume,
+    ResumeAnalysisRun,
+    User,
+)
 from app.models.enums import ApplicationStatus, AttentionReason, ProcessingStatus, UserRole
 from app.schemas.resumes import (
     AnalyzeTextPayload,
@@ -589,6 +598,63 @@ def get_resume(
         needs_attention_reason=resume.needs_attention_reason,
         uploaded_at=resume.created_at,
     )
+
+
+@download_router.delete("/{resume_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_resume(
+    resume_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Response:
+    """Safely delete a candidate's unneeded or failed resume.
+
+    Enforces:
+    - Candidate ownership: Candidate can only delete their own resume.
+    - Historical evaluation record protection: If any submitted application references this resume,
+      deletion is rejected with HTTP 409 Conflict to protect audit trails.
+    - If unattached: Deletes physical storage, cascades associated analysis runs, and removes resume record.
+    """
+    resume = db.get(Resume, resume_id)
+    if not resume:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Resume not found.")
+
+    if current_user.role == UserRole.RECRUITER:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Recruiters cannot delete candidate resume documents.",
+        )
+
+    verify_resume_access(resume, current_user, db)
+
+    # Protect historical evaluation records of submitted applications
+    linked_applications_count = (
+        db.query(Application)
+        .filter(Application.resume_id == resume_id)
+        .count()
+    )
+    if linked_applications_count > 0:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Cannot delete resume: resume is associated with submitted job application(s). "
+                "Historical evaluation records and candidate audit trails must be preserved."
+            ),
+        )
+
+    # Clean up associated analysis runs
+    db.query(ResumeAnalysisRun).filter(ResumeAnalysisRun.resume_id == resume_id).delete(synchronize_session=False)
+
+    # Clean up physical storage if key exists
+    if resume.storage_key:
+        try:
+            ResumeService.delete_storage_key(resume.storage_key, db=db)
+        except Exception as exc:
+            logger.warning("Could not delete physical storage key %s: %s", resume.storage_key, exc)
+
+    db.delete(resume)
+    db.commit()
+
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @download_router.get("/{resume_id}/ats", response_model=ATSAnalysisSchema)
