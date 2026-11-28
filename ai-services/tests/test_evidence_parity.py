@@ -151,3 +151,24 @@ def test_multiword_alias_uses_its_own_clause(match_both, text, status, verificat
 def test_declaration_requires_a_complete_skill_item(match_both, requirement, declaration, supported):
     row, _ = match_both({"skills": [declaration]}, requirement)
     assert (row["status"] == "supported") is supported
+
+
+@pytest.mark.parametrize(
+    ("profile", "requirement", "expected"),
+    [
+        ({"sections": {"projects": "Built AP Physics demonstrations.", "experience": "Maintained the general ledger."}},
+         "Accounts Payable", ("not_detected", "unmentioned")),
+        ({"headline": "Built AP Physics demonstrations for an accounting club."},
+         "Accounts Payable", ("not_detected", "unmentioned")),
+        ({"sections": {"experience": "Managed AP invoices for suppliers."}},
+         "Accounts Payable", ("supported", "demonstrated_context")),
+        ({"skills": ["AP"]}, "Accounts Payable", ("supported", "declared_skill_token")),
+        ({"sections": {"experience": "Maintained AR filters for the finance team."}},
+         "Accounts Receivable", ("not_detected", "unmentioned")),
+        ({"sections": {"skills": "Electronic health records | EHR | EHR"}},
+         "Electronic Health Records", ("insufficient_information", "unqualified_mention")),
+    ],
+)
+def test_short_acronyms_and_bare_keywords_keep_their_provenance(match_both, profile, requirement, expected):
+    row, _ = match_both(profile, requirement)
+    assert (row["status"], row["verification_type"]) == expected

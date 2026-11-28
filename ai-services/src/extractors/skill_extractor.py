@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from src.normalizers.acronym_context import ACRONYM_CONTEXT, PROSE_BOUNDARY, acronym_in_context
 from src.normalizers.skill_normalizer import SkillNormalizer
 from src.normalizers.taxonomy import ALIAS_LOOKUP, AMBIGUOUS_SKILLS
 
@@ -96,11 +97,23 @@ class SkillExtractor:
         results: list[dict[str, Any]] = []
         seen_canonical: set[str] = set()
         lower_context = (context_text or text).lower()
+        clauses = PROSE_BOUNDARY.split(text)
+        skill_items = {item.strip().casefold() for item in re.split(r"[,;|\n]", text)} if section == "skills" else set()
 
         for alias, pattern in self._compiled_patterns.items():
             if pattern.search(text):
                 # Disambiguation check for ambiguous short tokens (e.g. 'c', 'go', 'spring', 'cv', 'next')
-                if alias in AMBIGUOUS_SKILLS:
+                if alias in ACRONYM_CONTEXT:
+                    if not (
+                        alias in skill_items and ACRONYM_CONTEXT[alias].search(lower_context)
+                        or any(
+                            acronym_in_context(alias, clause, match.end())
+                            for clause in clauses
+                            for match in pattern.finditer(clause)
+                        )
+                    ):
+                        continue
+                elif alias in AMBIGUOUS_SKILLS:
                     if not self._check_ambiguous_context(lower_context, alias):
                         continue
 

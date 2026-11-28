@@ -5,6 +5,7 @@ import re
 from collections.abc import Iterable
 from typing import Any, TypedDict
 
+from src.normalizers.acronym_context import ACRONYM_CONTEXT, acronym_in_context
 from src.normalizers.taxonomy import ALIAS_LOOKUP, AMBIGUOUS_SKILLS, CANONICAL_SKILLS
 
 _NEGATION = re.compile(
@@ -218,16 +219,19 @@ def classify_skill_evidence(
         for clause, connector in _clauses(sentence, protected_connectors):
             seen_spans: set[tuple[int, int]] = set()
             for term, pattern in patterns:
-                if term.casefold() in AMBIGUOUS_SKILLS:
-                    contexts = AMBIGUOUS_SKILLS[term.casefold()]["contexts"]
+                alias = term.casefold()
+                if alias in AMBIGUOUS_SKILLS and alias not in ACRONYM_CONTEXT:
+                    contexts = AMBIGUOUS_SKILLS[alias]["contexts"]
                     if not any(ctx.casefold() in text_lower for ctx in contexts):
                         continue
                 for match in pattern.finditer(clause):
+                    if alias in ACRONYM_CONTEXT and not acronym_in_context(alias, clause, match.end()):
+                        continue
                     span = (match.start(), match.end())
                     if any(s <= span[0] and span[1] <= e for s, e in seen_spans):
                         continue
                     seen_spans.add(span)
-                    quote = sentence.strip()[:200]
+                    quote = (clause if clause in sentence else sentence.strip())[:200]
                     context = clause[max(0, match.start() - 80):match.start()] + " " + clause[match.end():match.end() + 80]
                     negative = _NEGATION.search(context)
                     learning = _LEARNING.search(context)

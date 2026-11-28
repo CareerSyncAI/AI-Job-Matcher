@@ -274,6 +274,20 @@ def test_cross_section_disambiguation_preserves_acronyms(extractor):
     assert "QuickBooks" in detected_names
 
 
+def test_prose_acronym_does_not_borrow_accounting_context(extractor):
+    sections = {
+        "projects": "Built AP Physics demonstrations for an accounting club.",
+        "summary": "Built AR filters. Maintained a general ledger.",
+        "experience": "Managed AP invoices and reconciled vendor balances.",
+    }
+    detected = {item["canonical_name"]: item for item in extractor.extract_from_sections(sections)}
+    assert detected["Accounts Payable"]["source_section"] == "experience"
+    assert "Accounts Receivable" not in detected
+    assert "Accounts Payable" not in {
+        item["canonical_name"] for item in extractor.extract_from_text("Built AP Physics. Maintained a general ledger.")
+    }
+
+
 def test_expanded_technical_skills_and_delimiters(extractor, normalizer):
     """Verifies that newly added competencies (Celery, RabbitMQ, Bootstrap, OpenAPI) and delimiters are handled."""
     # 1. Normalization with delimiters
