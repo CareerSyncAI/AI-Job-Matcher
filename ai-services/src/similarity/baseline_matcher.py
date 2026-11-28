@@ -13,6 +13,7 @@ from collections import Counter
 from typing import Any
 
 from src.similarity.base import BaseSimilarityEngine, SemanticMatchOutput
+from src.similarity.evidence import evaluate_skill_evidence, unique_skill_items
 
 
 class BaselineSemanticMatcher(BaseSimilarityEngine):
@@ -41,14 +42,14 @@ class BaselineSemanticMatcher(BaseSimilarityEngine):
 
         # 1. Build composite candidate text
         cand_headline = candidate_profile.get("headline", "") or ""
-        cand_skills = candidate_profile.get("skills", []) or []
+        cand_skills = unique_skill_items(candidate_profile.get("skills", []) or [])
         cand_summary = candidate_profile.get("experience_summary", "") or ""
         candidate_corpus = f"{cand_headline} {' '.join(cand_skills)} {cand_summary}".lower()
 
         # 2. Build composite job text
         job_title = job_requisition.get("title", "") or ""
-        job_req_skills = job_requisition.get("required_skills", []) or []
-        job_pref_skills = job_requisition.get("preferred_skills", []) or []
+        job_req_skills = unique_skill_items(job_requisition.get("required_skills", []) or [])
+        job_pref_skills = unique_skill_items(job_requisition.get("preferred_skills", []) or [])
         job_desc = job_requisition.get("description", "") or ""
         job_corpus = f"{job_title} {' '.join(job_req_skills)} {' '.join(job_pref_skills)} {job_desc}".lower()
 
@@ -63,62 +64,6 @@ class BaselineSemanticMatcher(BaseSimilarityEngine):
         calibrated_sim = min(1.0, raw_sim * 1.8)
         similarity_index = round(min(100.0, max(0.0, calibrated_sim * 100)), 1)
 
-        # 4. Extract explainable concept overlaps and 3-way evidence status
-        cand_skills_set = set(s.lower() for s in cand_skills)
-        has_substantive_cand_text = len(candidate_corpus.strip()) >= 20
-
-        matched_concepts: list[str] = []
-        missing_concepts: list[str] = []
-        evidence_breakdown: list[dict[str, Any]] = []
-
-        all_requisition_skills = (
-            [("required", s) for s in job_req_skills] +
-            [("preferred", s) for s in job_pref_skills]
-        )
-
-        for category, s in all_requisition_skills:
-            s_lower = s.lower()
-            if s_lower in cand_skills_set or s_lower in candidate_corpus:
-                matched_concepts.append(s)
-                raw_quote = self._find_verbatim_quote(s, cand_summary) or self._find_verbatim_quote(s, candidate_corpus)
-                evidence_breakdown.append({
-                    "requirement": s,
-                    "category": category,
-                    "status": "supported",
-                    "evidence_quote": raw_quote or f"Declared skill item: '{s}'",
-                    "verification_type": "verbatim_text_quote" if raw_quote else "declared_skill_token",
-                    "is_confirmed_gap": False,
-                    "note": "Direct mention verified in candidate source text. Profoundness/seniority requires recruiter review.",
-                })
-            elif not has_substantive_cand_text:
-                missing_concepts.append(s)
-                evidence_breakdown.append({
-                    "requirement": s,
-                    "category": category,
-                    "status": "insufficient_information",
-                    "evidence_quote": None,
-                    "verification_type": "insufficient_material",
-                    "is_confirmed_gap": False,
-                    "note": "Candidate text is too sparse or missing to verify requirement.",
-                })
-            else:
-                missing_concepts.append(s)
-                evidence_breakdown.append({
-                    "requirement": s,
-                    "category": category,
-                    "status": "not_detected",
-                    "evidence_quote": None,
-                    "verification_type": "unmentioned",
-                    "is_confirmed_gap": False,
-                    "note": "Not detected in candidate text. Absence of mention is not proof of candidate deficiency.",
-                })
-
-        evidence_status = {
-            "supported": [e["requirement"] for e in evidence_breakdown if e["status"] == "supported"],
-            "not_detected": [e["requirement"] for e in evidence_breakdown if e["status"] == "not_detected"],
-            "insufficient_information": [e["requirement"] for e in evidence_breakdown if e["status"] == "insufficient_information"],
-        }
-
         # Determine alignment grade
         if similarity_index >= 80.0:
             grade = "High"
@@ -127,6 +72,7 @@ class BaselineSemanticMatcher(BaseSimilarityEngine):
         else:
             grade = "Low"
 
+        evidence = evaluate_skill_evidence(candidate_profile, job_requisition)
         duration_ms = (time.perf_counter() - start_time) * 1000
 
         return SemanticMatchOutput(
@@ -137,10 +83,6 @@ class BaselineSemanticMatcher(BaseSimilarityEngine):
             method=self.method_name,
             status="ok",
             fallback_reason=None,
-            matched_key_concepts=matched_concepts[:8],
-            missing_or_gap_concepts=missing_concepts[:5],
-            evidence_status=evidence_status,
-            evidence_breakdown=evidence_breakdown,
             model_info={
                 "engine": self.engine_name,
                 "model_id": self.engine_name,
@@ -167,7 +109,8 @@ class BaselineSemanticMatcher(BaseSimilarityEngine):
                 "coverage_ratio": 1.0,
                 "omitted_sections": [],
                 "latency_ms": round(duration_ms, 2)
-            }
+            },
+            **evidence,
         )
 
     def _find_verbatim_quote(self, query: str, text: str) -> str | None:
