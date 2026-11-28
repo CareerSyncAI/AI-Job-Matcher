@@ -1,5 +1,7 @@
 # Independent resume challenge annotation protocol
 
+The suite retains its original partition IDs for reproducibility. The former held-out cases `etl-delivery-control` and `stream-observability-control` informed AI13 and are now development regressions. Treat the entire former held-out partition as a preserved regression slice. The 11 attribution and duplicate controls in `tests/test_evidence_attribution.py` are distinct synthetic validation examples.
+
 The cases are entirely synthetic and provisionally annotated by one author. Each requisition and its three resumes belong to one partition. Development and held-out pools use different jobs, profiles and text. Freeze held-out labels and score rules before comparing results. A resume or requisition derived from the same underlying text belongs in only one partition. Similar industry terminology can occur in both.
 
 ## How to annotate

@@ -52,6 +52,8 @@ def test_copying_skill_labels_and_project_prose_leaves_scores_and_evidence_equal
                                    "projects": "Built Docker images for nightly tests."}},
         ),
     ):
+        if isinstance(matcher, SentenceEmbeddingMatcher):
+            assert matcher._chunk_candidate_profile(profile) == matcher._chunk_candidate_profile(duplicated)
         original, repeated = matcher.match(profile, job), matcher.match(duplicated, job)
         assert original.evidence_breakdown == repeated.evidence_breakdown
         assert original.raw_similarity == repeated.raw_similarity

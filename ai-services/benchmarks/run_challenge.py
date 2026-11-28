@@ -431,8 +431,12 @@ def main() -> None:
         ],
     }
 
+    dataset_name = {
+        "development": "provisional_synthetic_development",
+        "held_out": "provisional_synthetic_former_holdout_regression",
+    }.get(args.split, "synthetic_regression")
     report = {
-        "dataset": f"provisional_synthetic_{args.split}" if args.split else "synthetic_regression",
+        "dataset": dataset_name,
         "environment": {
             "python": platform.python_version(),
             "platform": platform.platform(),
