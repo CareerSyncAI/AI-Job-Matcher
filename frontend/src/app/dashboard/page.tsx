@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useMemo } from "react";
 import Link from "next/link";
 import { useAuth } from "@/lib/auth";
 import { useTheme } from "@/lib/theme";
@@ -137,8 +137,18 @@ export default function DashboardPage() {
   }, [isCandidate, refreshKey]);
 
   // Derived metrics
-  const totalApplicants = recruiterJobs.reduce((acc, j) => acc + (j.applicant_count || 0), 0);
-  const activePostingsCount = recruiterJobs.filter((j) => j.status === "open").length;
+  const totalApplicants = useMemo(
+    () => recruiterJobs.reduce((acc, j) => acc + (j.applicant_count || 0), 0),
+    [recruiterJobs]
+  );
+  const activePostingsCount = useMemo(
+    () => recruiterJobs.filter((j) => j.status === "open").length,
+    [recruiterJobs]
+  );
+  const underReviewCount = useMemo(
+    () => myApplications.filter((a) => ["under_review", "shortlisted", "interviewing", "offered"].includes(a.status)).length,
+    [myApplications]
+  );
 
   return (
     <div className="space-y-8">
@@ -288,7 +298,7 @@ export default function DashboardPage() {
               </div>
               <div className="mt-4 flex items-baseline justify-between">
                 <span className={`text-2xl font-bold transition leading-none ${isDark ? "text-slate-100 group-hover:text-emerald-400" : "text-slate-900 group-hover:text-emerald-700"}`}>
-                  {myApplications.filter((a) => ["under_review", "shortlisted", "interviewing", "offered"].includes(a.status)).length}
+                  {underReviewCount}
                 </span>
                 <span className={`text-xs font-medium leading-none ${isDark ? "text-emerald-400" : "text-emerald-700"}`}>In Pipeline</span>
               </div>
@@ -398,6 +408,110 @@ export default function DashboardPage() {
           </>
         )}
       </div>
+
+      {/* Candidate Guided Workflow Pathway */}
+      {isCandidate && (
+        <section
+          aria-label="Candidate Resume-to-Job-Matching Pathway"
+          className={`p-6 rounded-2xl border backdrop-blur-md ${
+            isDark
+              ? "bg-gradient-to-r from-slate-900 via-slate-900/90 to-slate-950 border-slate-800"
+              : "bg-white border-slate-200 shadow-xs"
+          }`}
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+            <div>
+              <h2 className="text-base font-bold">Resume-to-Job Matching Workflow</h2>
+              <p className={`text-xs mt-0.5 ${isDark ? "text-slate-400" : "text-slate-600"}`}>
+                Three seamless steps to optimize your resume and match with verified engineering roles.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <Link
+              href="/dashboard/resume"
+              className={`p-4 rounded-xl border transition flex flex-col justify-between group focus:outline-none focus:ring-2 focus:ring-emerald-400 ${
+                isDark
+                  ? "bg-slate-950/60 border-slate-800 hover:border-emerald-500/40"
+                  : "bg-slate-50 border-slate-200 hover:border-emerald-500/40"
+              }`}
+            >
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-400 font-mono">
+                    Step 1
+                  </span>
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                    ATS Audit
+                  </span>
+                </div>
+                <h3 className="font-semibold text-sm">Resume Studio</h3>
+                <p className={`text-xs ${isDark ? "text-slate-400" : "text-slate-600"}`}>
+                  Upload your CV, evaluate ATS compatibility scores, and discover prioritized suggestions.
+                </p>
+              </div>
+              <span className="text-xs font-semibold text-emerald-500 mt-3 inline-block group-hover:translate-x-0.5 transition-transform">
+                Launch Resume Studio →
+              </span>
+            </Link>
+
+            <Link
+              href="/dashboard/jobs"
+              className={`p-4 rounded-xl border transition flex flex-col justify-between group focus:outline-none focus:ring-2 focus:ring-emerald-400 ${
+                isDark
+                  ? "bg-slate-950/60 border-slate-800 hover:border-emerald-500/40"
+                  : "bg-slate-50 border-slate-200 hover:border-emerald-500/40"
+              }`}
+            >
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-400 font-mono">
+                    Step 2
+                  </span>
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                    Job Search
+                  </span>
+                </div>
+                <h3 className="font-semibold text-sm">Explore Requisitions</h3>
+                <p className={`text-xs ${isDark ? "text-slate-400" : "text-slate-600"}`}>
+                  Filter open jobs matching your verified skills, experience, and preferred work arrangements.
+                </p>
+              </div>
+              <span className="text-xs font-semibold text-emerald-500 mt-3 inline-block group-hover:translate-x-0.5 transition-transform">
+                Browse Open Roles →
+              </span>
+            </Link>
+
+            <Link
+              href="/dashboard/applications"
+              className={`p-4 rounded-xl border transition flex flex-col justify-between group focus:outline-none focus:ring-2 focus:ring-emerald-400 ${
+                isDark
+                  ? "bg-slate-950/60 border-slate-800 hover:border-emerald-500/40"
+                  : "bg-slate-50 border-slate-200 hover:border-emerald-500/40"
+              }`}
+            >
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-400 font-mono">
+                    Step 3
+                  </span>
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                    Evaluation
+                  </span>
+                </div>
+                <h3 className="font-semibold text-sm">Applications &amp; Match Results</h3>
+                <p className={`text-xs ${isDark ? "text-slate-400" : "text-slate-600"}`}>
+                  Track application review stages and inspect deterministic evidence anchoring.
+                </p>
+              </div>
+              <span className="text-xs font-semibold text-emerald-500 mt-3 inline-block group-hover:translate-x-0.5 transition-transform">
+                Track Applications →
+              </span>
+            </Link>
+          </div>
+        </section>
+      )}
 
       {/* Main Grid Section */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
