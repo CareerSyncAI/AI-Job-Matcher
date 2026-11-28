@@ -3,14 +3,15 @@ from __future__ import annotations
 import threading
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from sqlalchemy import or_
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, selectinload
 
-from app.api.deps import get_current_user, get_recruiter_profile
+from app.api.deps import get_current_user, get_recruiter_profile, require_roles
 from app.db.session import get_db
-from app.models.entities import Job, RecruiterProfile, User
-from app.models.enums import JobStatus, UserRole
+from app.models.entities import Job, JobSkill, RecruiterProfile, Resume, User
+from app.models.enums import JobStatus, ProcessingStatus, UserRole
 from app.schemas.jobs import BatchReevaluationResponse, JobCreate, JobResponse, JobUpdate
 from app.services.audit import record_audit_event
 from app.services.jobs import JobService
@@ -76,6 +77,97 @@ def create_job(
     return JobService.response(job)
 
 
+@router.get("/public/open", response_model=list[JobResponse])
+def list_public_open_jobs(
+    q: str | None = Query(None, max_length=100, description="Search query across title, department, description, or skills"),
+    location: str | None = Query(None, max_length=100, description="Filter by location"),
+    employment_type: str | None = Query(None, max_length=50, description="Filter by employment type"),
+    work_arrangement: str | None = Query(None, max_length=50, description="Filter by work arrangement (e.g. remote, hybrid, onsite)"),
+    skip: int = Query(0, ge=0, description="Pagination offset"),
+    limit: int = Query(50, ge=1, le=100, description="Pagination limit"),
+    db: Session = Depends(get_db),
+) -> list[JobResponse]:
+    """Public/candidate directory of currently open jobs with search, filtering, and bounded pagination."""
+    query = (
+        db.query(Job)
+        .options(selectinload(Job.skills))
+        .filter(Job.status == JobStatus.OPEN)
+    )
+
+    if location and location.strip():
+        query = query.filter(Job.location.ilike(f"%{location.strip()}%"))
+
+    if employment_type and employment_type.strip():
+        query = query.filter(Job.employment_type.ilike(f"%{employment_type.strip()}%"))
+
+    if work_arrangement and work_arrangement.strip():
+        query = query.filter(Job.work_arrangement.ilike(f"%{work_arrangement.strip()}%"))
+
+    if q and q.strip():
+        term = f"%{q.strip()}%"
+        query = query.filter(
+            or_(
+                Job.title.ilike(term),
+                Job.department.ilike(term),
+                Job.description.ilike(term),
+                Job.skills.any(JobSkill.name.ilike(term)),
+            )
+        )
+
+    jobs = (
+        query.order_by(Job.created_at.desc(), Job.id.desc())
+        .offset(skip)
+        .limit(limit)
+        .all()
+    )
+    return [JobService.response(job, hide_internal_weights=True) for job in jobs]
+
+
+@router.get("/recommendations", response_model=list[JobResponse])
+def get_recommended_jobs(
+    limit: int = Query(10, ge=1, le=50, description="Maximum recommendations to return"),
+    current_user: User = Depends(require_roles(UserRole.CANDIDATE)),
+    db: Session = Depends(get_db),
+) -> list[JobResponse]:
+    """Return open jobs recommended for the authenticated candidate based on resume skills and profile."""
+    candidate = current_user.candidate_profile
+    if not candidate:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Candidate profile not found.")
+
+    latest_resume = (
+        db.query(Resume)
+        .filter(Resume.candidate_id == candidate.id, Resume.processing_status == ProcessingStatus.COMPLETED)
+        .order_by(Resume.created_at.desc(), Resume.id.desc())
+        .first()
+    )
+
+    open_jobs = (
+        db.query(Job)
+        .options(selectinload(Job.skills))
+        .filter(Job.status == JobStatus.OPEN)
+        .order_by(Job.created_at.desc(), Job.id.desc())
+        .limit(100)
+        .all()
+    )
+
+    if not latest_resume or not latest_resume.extracted_text or not open_jobs:
+        return [JobService.response(job, hide_internal_weights=True) for job in open_jobs[:limit]]
+
+    from app.services.evaluation import DeterministicEvaluationEngine
+    from app.services.scoring import Weights
+
+    engine = DeterministicEvaluationEngine()
+    weights = Weights(50, 30, 10, 10)
+    scored_jobs: list[tuple[float, Job]] = []
+    for job in open_jobs:
+        actual = engine.evaluate(job=job, candidate=candidate, resume=latest_resume, weights=weights)
+        score = float(actual.get("overall_score") or 0.0)
+        scored_jobs.append((score, job))
+
+    scored_jobs.sort(key=lambda item: (-item[0], -item[1].created_at.timestamp() if item[1].created_at else 0.0))
+    return [JobService.response(job, hide_internal_weights=True) for _, job in scored_jobs[:limit]]
+
+
 @router.get("/{job_id}", response_model=JobResponse)
 def get_job(
     job_id: UUID,
@@ -132,19 +224,6 @@ def update_job(
     db.commit()
     db.refresh(job)
     return JobService.response(job)
-
-
-@router.get("/public/open", response_model=list[JobResponse])
-def list_public_open_jobs(db: Session = Depends(get_db)) -> list[JobResponse]:
-    """Public/candidate directory of currently open jobs."""
-    jobs = (
-        db.query(Job)
-        .options(selectinload(Job.skills))
-        .filter(Job.status == JobStatus.OPEN)
-        .order_by(Job.created_at.desc())
-        .all()
-    )
-    return [JobService.response(job, hide_internal_weights=True) for job in jobs]
 
 
 @router.post("/{job_id}/re-evaluate", response_model=BatchReevaluationResponse)
