@@ -56,20 +56,23 @@ interface ResumeRecord {
   uploaded_at: string;
 }
 
-const PAGE_SIZE = 6;
+const PAGE_SIZE = 12;
 
 export default function JobsPage() {
   const { isDark } = useTheme();
 
   const [jobs, setJobs] = useState<JobItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [jobsLoading, setJobsLoading] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("all");
   const [selectedArrangement, setSelectedArrangement] = useState("all");
   const [selectedExpLevel, setSelectedExpLevel] = useState("all");
   const [sortBy, setSortBy] = useState<"recent" | "exp_asc" | "exp_desc" | "title">("recent");
   const [currentPage, setCurrentPage] = useState(1);
+  const [hasNextPage, setHasNextPage] = useState(false);
 
   const [appliedJobs, setAppliedJobs] = useState<Record<string, boolean>>({});
   const [activeResume, setActiveResume] = useState<ResumeRecord | null>(null);
@@ -82,21 +85,146 @@ export default function JobsPage() {
   const [expandedJobId, setExpandedJobId] = useState<string | null>(null);
   const [applyingJobId, setApplyingJobId] = useState<string | null>(null);
 
+  // Debounce search input by 300ms to avoid overwhelming backend on keystrokes
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchTerm);
+      setCurrentPage(1);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchTerm]);
+
+  // Load user candidate data (applications and resumes) once on mount
+  useEffect(() => {
+    let isMounted = true;
+    const controller = new AbortController();
+
+    const fetchUserData = async () => {
+      try {
+        const [appsRes, resumesRes] = await Promise.allSettled([
+          api.get("/applications/me", { signal: controller.signal }),
+          api.get("/profile/resumes", { signal: controller.signal }),
+        ]);
+
+        if (!isMounted || controller.signal.aborted) return;
+
+        if (appsRes.status === "fulfilled" && Array.isArray(appsRes.value.data)) {
+          const appliedMap: Record<string, boolean> = {};
+          for (const app of appsRes.value.data) {
+            if (app.job_id) {
+              appliedMap[app.job_id] = true;
+            }
+          }
+          setAppliedJobs(appliedMap);
+        }
+
+        if (resumesRes.status === "fulfilled" && Array.isArray(resumesRes.value.data) && resumesRes.value.data.length > 0) {
+          const resumeList = resumesRes.value.data as ResumeRecord[];
+          const latest = resumeList.find((r) => r.processing_status === "completed") || resumeList[0];
+          setActiveResume(latest);
+        } else {
+          setActiveResume(null);
+        }
+        setHasCheckedResume(true);
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        console.warn("Error fetching user applications/resumes:", err);
+      }
+    };
+
+    void fetchUserData();
+
+    return () => {
+      isMounted = false;
+      controller.abort();
+    };
+  }, []);
+
+  // Fetch server-side open jobs whenever page, debounced search, or arrangement filter changes
+  useEffect(() => {
+    let isMounted = true;
+    const controller = new AbortController();
+
+    const fetchOpenJobs = async () => {
+      setJobsLoading(true);
+      try {
+        const params: Record<string, string | number> = {
+          skip: (currentPage - 1) * PAGE_SIZE,
+          limit: PAGE_SIZE,
+        };
+
+        const trimmedQuery = debouncedSearch.trim();
+        if (trimmedQuery) {
+          params.q = trimmedQuery.slice(0, 100);
+        }
+
+        if (selectedArrangement !== "all") {
+          params.work_arrangement = selectedArrangement.slice(0, 50);
+        }
+
+        const res = await api.get("/jobs/public/open", {
+          params,
+          signal: controller.signal,
+        });
+
+        if (!isMounted || controller.signal.aborted) return;
+
+        if (Array.isArray(res.data)) {
+          setJobs(res.data);
+          setHasNextPage(res.data.length === PAGE_SIZE);
+          setFetchError(null);
+        } else {
+          setJobs([]);
+          setHasNextPage(false);
+          setFetchError("Unable to retrieve open job requisitions from the server.");
+        }
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        console.warn("Error fetching server-side jobs:", err);
+        if (isMounted) {
+          setFetchError("Unable to connect to the jobs directory.");
+        }
+      } finally {
+        if (isMounted && !controller.signal.aborted) {
+          setLoading(false);
+          setJobsLoading(false);
+        }
+      }
+    };
+
+    void fetchOpenJobs();
+
+    return () => {
+      isMounted = false;
+      controller.abort();
+    };
+  }, [currentPage, debouncedSearch, selectedArrangement]);
+
   // Manual retry handler
   const handleRetry = async () => {
     setLoading(true);
+    setJobsLoading(true);
     setFetchError(null);
     try {
+      const params: Record<string, string | number> = {
+        skip: (currentPage - 1) * PAGE_SIZE,
+        limit: PAGE_SIZE,
+      };
+      if (debouncedSearch.trim()) params.q = debouncedSearch.trim().slice(0, 100);
+      if (selectedArrangement !== "all") params.work_arrangement = selectedArrangement.slice(0, 50);
+
       const [jobsRes, appsRes, resumesRes] = await Promise.allSettled([
-        api.get("/jobs/public/open"),
+        api.get("/jobs/public/open", { params }),
         api.get("/applications/me"),
         api.get("/profile/resumes"),
       ]);
 
       if (jobsRes.status === "fulfilled" && Array.isArray(jobsRes.value.data)) {
         setJobs(jobsRes.value.data);
+        setHasNextPage(jobsRes.value.data.length === PAGE_SIZE);
       } else {
         setJobs([]);
+        setHasNextPage(false);
         setFetchError("Unable to retrieve open job requisitions from the server.");
       }
 
@@ -120,70 +248,9 @@ export default function JobsPage() {
       setFetchError("Unable to connect to the jobs directory.");
     } finally {
       setLoading(false);
+      setJobsLoading(false);
     }
   };
-
-  // Initial load effect
-  useEffect(() => {
-    let isMounted = true;
-    const controller = new AbortController();
-
-    const fetchDirectory = async () => {
-      try {
-        const [jobsRes, appsRes, resumesRes] = await Promise.allSettled([
-          api.get("/jobs/public/open", { signal: controller.signal }),
-          api.get("/applications/me", { signal: controller.signal }),
-          api.get("/profile/resumes", { signal: controller.signal }),
-        ]);
-
-        if (!isMounted || controller.signal.aborted) return;
-
-        if (jobsRes.status === "fulfilled" && Array.isArray(jobsRes.value.data)) {
-          setJobs(jobsRes.value.data);
-          setFetchError(null);
-        } else {
-          setJobs([]);
-          setFetchError("Unable to retrieve open job requisitions from the server.");
-        }
-
-        if (appsRes.status === "fulfilled" && Array.isArray(appsRes.value.data)) {
-          const appliedMap: Record<string, boolean> = {};
-          for (const app of appsRes.value.data) {
-            if (app.job_id) {
-              appliedMap[app.job_id] = true;
-            }
-          }
-          setAppliedJobs(appliedMap);
-        }
-
-        if (resumesRes.status === "fulfilled" && Array.isArray(resumesRes.value.data) && resumesRes.value.data.length > 0) {
-          const resumeList = resumesRes.value.data as ResumeRecord[];
-          const latest = resumeList.find((r) => r.processing_status === "completed") || resumeList[0];
-          setActiveResume(latest);
-        } else {
-          setActiveResume(null);
-        }
-        setHasCheckedResume(true);
-      } catch (err) {
-        if (controller.signal.aborted) return;
-        console.warn("Error fetching jobs directory data:", err);
-        if (isMounted) {
-          setFetchError("Unable to connect to the jobs directory.");
-        }
-      } finally {
-        if (isMounted && !controller.signal.aborted) {
-          setLoading(false);
-        }
-      }
-    };
-
-    void fetchDirectory();
-
-    return () => {
-      isMounted = false;
-      controller.abort();
-    };
-  }, []);
 
   // Quick Filter Chips
   const filterChips = [
@@ -254,13 +321,10 @@ export default function JobsPage() {
     return result;
   }, [jobs, searchTerm, selectedArrangement, selectedExpLevel, selectedCategory, sortBy]);
 
-  // Safe page clamping and pagination slicing
-  const totalPages = Math.max(1, Math.ceil(filteredJobs.length / PAGE_SIZE));
-  const safePage = Math.min(Math.max(1, currentPage), totalPages);
-  const paginatedJobs = useMemo(() => {
-    const start = (safePage - 1) * PAGE_SIZE;
-    return filteredJobs.slice(start, start + PAGE_SIZE);
-  }, [filteredJobs, safePage]);
+  // Server-side bounded pagination with local refinements
+  const totalPages = hasNextPage ? currentPage + 1 : Math.max(1, currentPage);
+  const safePage = currentPage;
+  const paginatedJobs = filteredJobs;
 
   const handleApply = async (job: JobItem) => {
     const jobId = job.id;
@@ -403,7 +467,11 @@ export default function JobsPage() {
               }`}
             >
               <IconTarget size={16} />
-              <span>{filteredJobs.length} Roles Found</span>
+              <span>
+                {filteredJobs.length === 0
+                  ? "0 Roles Found"
+                  : `Page ${currentPage} • ${filteredJobs.length} Roles Loaded`}
+              </span>
             </div>
           </div>
         </div>
@@ -627,9 +695,20 @@ export default function JobsPage() {
           </div>
 
           <div className={`text-xs font-medium ${isDark ? "text-slate-400" : "text-slate-500"}`}>
-            Showing {filteredJobs.length === 0 ? 0 : (safePage - 1) * PAGE_SIZE + 1}–
-            {Math.min(safePage * PAGE_SIZE, filteredJobs.length)} of {filteredJobs.length} roles
+            Showing roles {filteredJobs.length === 0 ? 0 : (currentPage - 1) * PAGE_SIZE + 1}–
+            {(currentPage - 1) * PAGE_SIZE + filteredJobs.length} (Page {currentPage})
           </div>
+        </div>
+
+        <div className={`text-[11px] pt-2 border-t flex items-center justify-between gap-2 ${isDark ? "border-slate-800 text-slate-400" : "border-slate-100 text-slate-500"}`}>
+          <div>
+            <span className="font-semibold text-emerald-500">Live Backend Query:</span> Keyword search &amp; arrangement filter the full database. Experience &amp; sorting refine the retrieved page.
+          </div>
+          {jobsLoading && (
+            <span className="text-emerald-500 font-medium animate-pulse text-[11px]">
+              Fetching from server...
+            </span>
+          )}
         </div>
       </div>
 
@@ -974,7 +1053,7 @@ export default function JobsPage() {
       </div>
 
       {/* Pagination Navigation Controls */}
-      {totalPages > 1 && (
+      {(totalPages > 1 || currentPage > 1 || hasNextPage) && (
         <div
           role="navigation"
           aria-label="Job listings pagination"
@@ -983,17 +1062,21 @@ export default function JobsPage() {
           }`}
         >
           <div className={`text-xs ${isDark ? "text-slate-400" : "text-slate-600"}`}>
-            Page <span className="font-semibold text-emerald-500">{safePage}</span> of{" "}
-            <span className="font-semibold">{totalPages}</span>
+            Page <span className="font-semibold text-emerald-500">{safePage}</span>
+            {hasNextPage ? (
+              <span className="text-slate-400"> (more roles available on server)</span>
+            ) : (
+              <span> of {totalPages}</span>
+            )}
           </div>
 
           <div className="flex items-center gap-1.5">
             <button
               type="button"
-              disabled={safePage <= 1}
+              disabled={safePage <= 1 || jobsLoading}
               onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
               className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition ${
-                safePage <= 1
+                safePage <= 1 || jobsLoading
                   ? "opacity-40 cursor-not-allowed border-transparent text-slate-500"
                   : isDark
                   ? "bg-slate-950 hover:bg-slate-800 text-slate-200 border-slate-800 cursor-pointer"
@@ -1003,33 +1086,34 @@ export default function JobsPage() {
               ← Previous
             </button>
 
-            {Array.from({ length: totalPages }, (_, i) => i + 1).map((page) => {
-              const isActive = page === safePage;
-              return (
-                <button
-                  key={page}
-                  type="button"
-                  aria-current={isActive ? "page" : undefined}
-                  onClick={() => setCurrentPage(page)}
-                  className={`w-8 h-8 text-xs font-semibold rounded-lg border transition cursor-pointer ${
-                    isActive
-                      ? "bg-[#059669] text-white border-emerald-600 font-bold"
-                      : isDark
-                      ? "bg-slate-950 hover:bg-slate-800 text-slate-300 border-slate-800"
-                      : "bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200"
-                  }`}
-                >
-                  {page}
-                </button>
-              );
-            })}
+            <button
+              type="button"
+              aria-current="page"
+              className="w-8 h-8 text-xs font-semibold rounded-lg border bg-[#059669] text-white border-emerald-600 font-bold"
+            >
+              {safePage}
+            </button>
+
+            {hasNextPage && (
+              <button
+                type="button"
+                onClick={() => setCurrentPage((p) => p + 1)}
+                className={`w-8 h-8 text-xs font-semibold rounded-lg border transition cursor-pointer ${
+                  isDark
+                    ? "bg-slate-950 hover:bg-slate-800 text-slate-300 border-slate-800"
+                    : "bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200"
+                }`}
+              >
+                {safePage + 1}
+              </button>
+            )}
 
             <button
               type="button"
-              disabled={safePage >= totalPages}
-              onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+              disabled={!hasNextPage || jobsLoading}
+              onClick={() => setCurrentPage((p) => p + 1)}
               className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition ${
-                safePage >= totalPages
+                !hasNextPage || jobsLoading
                   ? "opacity-40 cursor-not-allowed border-transparent text-slate-500"
                   : isDark
                   ? "bg-slate-950 hover:bg-slate-800 text-slate-200 border-slate-800 cursor-pointer"
