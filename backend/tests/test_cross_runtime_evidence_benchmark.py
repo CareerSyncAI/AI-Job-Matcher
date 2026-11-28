@@ -8,16 +8,19 @@ from importlib import import_module
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from app.models.enums import EvaluatedSkillStatus
 from app.services.evaluation import DeterministicEvaluationEngine
 from app.services.scoring import EvaluatedRequirement, Weights, required_coverage_tier
 
 
-def test_cross_runtime_direct_evidence_benchmark(monkeypatch):
+@pytest.mark.parametrize("fixture_name", ["cross_domain_challenge.json", "independent_resume_challenge.json"])
+def test_cross_runtime_direct_evidence_benchmark(monkeypatch, fixture_name):
     service = Path(__file__).resolve().parents[2] / "ai-services"
     monkeypatch.syspath_prepend(str(service))
     evaluate_ai_evidence = import_module("src.similarity.evidence").evaluate_skill_evidence
-    fixture = service / "fixtures" / "evaluation" / "cross_domain_challenge.json"
+    fixture = service / "fixtures" / "evaluation" / fixture_name
     groups = json.loads(fixture.read_text(encoding="utf-8"))["groups"]
     backend = DeterministicEvaluationEngine()
     weights = Weights(35, 35, 15, 15)
@@ -50,18 +53,20 @@ def test_cross_runtime_direct_evidence_benchmark(monkeypatch):
             resume = SimpleNamespace(extracted_text=text) if text else None
             actual = backend.evaluate(job=job, candidate=candidate, resume=resume, weights=weights)
             backend_status = {row["name"]: row["status"] for row in actual["evaluated_skills"]}
-            ai_status = {
-                row["requirement"]: row["status"]
+            ai_rows = {
+                row["requirement"]: row
                 for row in evaluate_ai_evidence(profile, requisition)["evidence_breakdown"]
             }
             expected = case["expected_evidence"]
-            assert backend_status.keys() == ai_status.keys() == expected.keys()
+            assert backend_status.keys() == ai_rows.keys() == expected.keys()
             for skill, label in expected.items():
                 # Collapse only the direct-credit decision. Backend transfer and
                 # explicit gaps have separate meanings in its authoritative score.
                 want = label == "supported"
                 backend_direct = backend_status[skill] == EvaluatedSkillStatus.MATCHED
-                ai_direct = ai_status[skill] == "supported"
+                ai_row = ai_rows[skill]
+                ai_direct = ai_row["status"] == "supported"
+                counts["ai_declared_only"] += int(ai_row["verification_type"] == "declared_skill_token")
                 counts["rows"] += 1
                 for name, direct in (("backend", backend_direct), ("ai", ai_direct)):
                     counts[f"{name}_correct"] += int(direct == want)
@@ -69,7 +74,8 @@ def test_cross_runtime_direct_evidence_benchmark(monkeypatch):
                 if backend_direct != ai_direct:
                     disagreements.append({
                         "case": case["id"], "skill": skill, "expected": label,
-                        "backend": backend_status[skill].value, "ai": ai_status[skill],
+                        "backend": backend_status[skill].value, "ai": ai_row["status"],
+                        "ai_verification": ai_row["verification_type"],
                     })
                 if case["id"] in {"bi-direct", "risk-sparse"}:
                     assert backend_direct == ai_direct == want
@@ -86,6 +92,7 @@ def test_cross_runtime_direct_evidence_benchmark(monkeypatch):
     assert counts["rows"] > 0
     assert sum(ranking.values()) == sum(len(group["qualification_order"]) for group in groups)
     print("CROSS_RUNTIME", json.dumps({
+        "fixture": fixture_name,
         **counts,
         "direct_agreements": counts["rows"] - len(disagreements),
         "disagreements": disagreements,

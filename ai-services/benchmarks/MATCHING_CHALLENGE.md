@@ -1,5 +1,7 @@
 # Matching challenge
 
+The [final intelligence checkpoint](final-intelligence-checkpoint.md) records the current before-and-after results. The figures below describe the historical A4 run.
+
 The A4 challenge contains 22 entirely synthetic candidate profiles for four synthetic requisitions. Each profile belongs to one requisition. Each requisition owns its candidate comparisons. The set is diagnostic and evaluation-only, with no training, development, or held-out partitions. There is no duplicated candidate payload, requisition payload, or cross-partition assignment. The synthetic cases and labels were authored for this work before running either engine. They have no independent recruiter annotation.
 
 The fixture records three kinds of expectations:
