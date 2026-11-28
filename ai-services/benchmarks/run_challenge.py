@@ -352,6 +352,7 @@ def failure_probes(
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repeats", type=int, default=3, help="Warm timing rounds per engine")
+    parser.add_argument("--lexical-only", action="store_true", help="Measure or validate the deterministic engine without loading a model")
     datasets = parser.add_mutually_exclusive_group()
     datasets.add_argument("--expanded", action="store_true", help="Include cross-domain and extraction cases")
     datasets.add_argument("--split", choices=("development", "held_out"), help="Evaluate the separate resume challenge")
@@ -371,17 +372,30 @@ def main() -> None:
     baseline.match(first_profile, first_job)
     baseline_cold = (time.perf_counter() - started) * 1000
 
+    baseline_latencies: list[float] = []
+    for _ in range(args.repeats):
+        baseline_outputs, latencies = run_groups(baseline, groups)
+        baseline_latencies.extend(latencies)
+    if args.lexical_only:
+        report = {
+            "cases": len(baseline_outputs),
+            "samples": len(baseline_latencies),
+            "baseline_warm_ms": distribution(baseline_latencies),
+            "baseline": characterize(groups, baseline_outputs),
+        }
+        if args.split:
+            report["extraction"] = extraction_metrics(groups)
+        elif args.expanded:
+            report["extraction"] = extraction_metrics()
+        print(json.dumps(report, indent=2))
+        return
+
     started = time.perf_counter()
     embedding = SentenceEmbeddingMatcher(fallback_enabled=False, lazy_load=False)
     embedding_load = (time.perf_counter() - started) * 1000
     started = time.perf_counter()
     first_embedding = embedding.match(first_profile, first_job)
     embedding_first_match = (time.perf_counter() - started) * 1000
-
-    baseline_latencies: list[float] = []
-    for _ in range(args.repeats):
-        baseline_outputs, latencies = run_groups(baseline, groups)
-        baseline_latencies.extend(latencies)
 
     # Discard common initialization costs above, then compare identical cases with
     # a cleared cache per request or a cache primed for every requisition.
