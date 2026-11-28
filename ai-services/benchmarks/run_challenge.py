@@ -15,6 +15,7 @@ import statistics
 import sys
 import time
 from collections import Counter
+from dataclasses import replace
 from importlib.metadata import version
 from pathlib import Path
 from typing import Any
@@ -247,6 +248,25 @@ def characterize(
     }
 
 
+def fusion_control(
+    groups: list[dict[str, Any]],
+    lexical: dict[str, SemanticMatchOutput],
+    dense: dict[str, SemanticMatchOutput],
+) -> dict[str, Any]:
+    """Compare fixed equal fusion on both ranking tasks without changing service scores."""
+    fused = {
+        case_id: replace(output, raw_similarity=(output.raw_similarity + dense[case_id].raw_similarity) / 2)
+        for case_id, output in lexical.items()
+    }
+    return {
+        "topical": ordered_results(groups, fused, "semantic_order", "raw_similarity"),
+        "qualification": ordered_results(groups, fused, "qualification_order", "raw_similarity"),
+        "qualification_mandatory_first": ordered_results(
+            groups, fused, "qualification_order", "raw_similarity", required_first=True
+        ),
+    }
+
+
 def failure_probes(
     groups: list[dict[str, Any]], baseline: dict[str, SemanticMatchOutput]
 ) -> dict[str, Any]:
@@ -389,10 +409,12 @@ def main() -> None:
         },
         "cache": {
             "entries_after_warm_run": warm_cache_entries,
+            "estimated_bytes_after_warm_run": embedding._job_embedding_cache.size_bytes,
             "scores_and_evidence_match": True,
         },
         "baseline": characterize(groups, baseline_outputs),
         "embedding": characterize(groups, embedding_outputs),
+        "fixed_equal_fusion": fusion_control(groups, baseline_outputs, embedding_outputs),
         "evidence_parity": parity,
         "failure_probes": failure_probes(groups, baseline_outputs),
     }
