@@ -126,20 +126,43 @@ def list_public_open_jobs(
 @router.get("/recommendations", response_model=list[JobResponse])
 def get_recommended_jobs(
     limit: int = Query(10, ge=1, le=50, description="Maximum recommendations to return"),
+    resume_id: UUID | None = Query(None, description="Optional specific completed resume ID to base recommendations on"),
     current_user: User = Depends(require_roles(UserRole.CANDIDATE)),
     db: Session = Depends(get_db),
 ) -> list[JobResponse]:
-    """Return open jobs recommended for the authenticated candidate based on resume skills and profile."""
+    """Return open jobs recommended for the authenticated candidate based on resume skills and profile.
+
+    Supports explicit resume selection via ?resume_id=<uuid>, validating candidate ownership
+    and completed status. If omitted, deterministically defaults to the candidate's latest completed resume.
+    """
     candidate = current_user.candidate_profile
     if not candidate:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Candidate profile not found.")
 
-    latest_resume = (
-        db.query(Resume)
-        .filter(Resume.candidate_id == candidate.id, Resume.processing_status == ProcessingStatus.COMPLETED)
-        .order_by(Resume.created_at.desc(), Resume.id.desc())
-        .first()
-    )
+    selected_resume: Resume | None = None
+    if resume_id is not None:
+        selected_resume = (
+            db.query(Resume)
+            .filter(Resume.id == resume_id)
+            .one_or_none()
+        )
+        if not selected_resume or selected_resume.candidate_id != candidate.id:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Resume not found or does not belong to candidate.",
+            )
+        if selected_resume.processing_status != ProcessingStatus.COMPLETED:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Selected resume analysis is not completed yet.",
+            )
+    else:
+        selected_resume = (
+            db.query(Resume)
+            .filter(Resume.candidate_id == candidate.id, Resume.processing_status == ProcessingStatus.COMPLETED)
+            .order_by(Resume.created_at.desc(), Resume.id.desc())
+            .first()
+        )
 
     open_jobs = (
         db.query(Job)
@@ -150,7 +173,7 @@ def get_recommended_jobs(
         .all()
     )
 
-    if not latest_resume or not latest_resume.extracted_text or not open_jobs:
+    if not selected_resume or not selected_resume.extracted_text or not open_jobs:
         return [JobService.response(job, hide_internal_weights=True) for job in open_jobs[:limit]]
 
     from app.services.evaluation import DeterministicEvaluationEngine
@@ -160,11 +183,18 @@ def get_recommended_jobs(
     weights = Weights(50, 30, 10, 10)
     scored_jobs: list[tuple[float, Job]] = []
     for job in open_jobs:
-        actual = engine.evaluate(job=job, candidate=candidate, resume=latest_resume, weights=weights)
+        actual = engine.evaluate(job=job, candidate=candidate, resume=selected_resume, weights=weights)
         score = float(actual.get("overall_score") or 0.0)
         scored_jobs.append((score, job))
 
-    scored_jobs.sort(key=lambda item: (-item[0], -item[1].created_at.timestamp() if item[1].created_at else 0.0))
+    # Stable deterministic tie-breaking: higher score -> later creation -> ascending ID
+    scored_jobs.sort(
+        key=lambda item: (
+            -item[0],
+            -(item[1].created_at.timestamp() if item[1].created_at else 0.0),
+            str(item[1].id),
+        )
+    )
     return [JobService.response(job, hide_internal_weights=True) for _, job in scored_jobs[:limit]]
 
 
