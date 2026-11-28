@@ -17,7 +17,15 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 
-from app.models.entities import Application, CandidateProfile, Job, RecruiterProfile, Resume, ResumeAnalysisRun, User
+from app.models.entities import (
+    Application,
+    CandidateProfile,
+    Job,
+    RecruiterProfile,
+    Resume,
+    ResumeAnalysisRun,
+    User,
+)
 from app.models.enums import ApplicationStatus, JobStatus, ProcessingStatus, UserRole
 from app.security.passwords import hash_password
 from app.security.tokens import create_access_token

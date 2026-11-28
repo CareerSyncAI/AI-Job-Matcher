@@ -14,6 +14,20 @@ from sqlalchemy import text
 from app.core.config import get_settings
 from app.db.base import Base
 from app.db.session import SessionLocal, engine
+from app.models.entities import (
+    Application,
+    CandidateProfile,
+    Job,
+    JobSkill,
+    RecruiterNote,
+    RecruiterProfile,
+    Resume,
+    User,
+)
+from app.models.enums import ApplicationStatus, JobStatus, ProcessingStatus, UserRole
+from app.security.passwords import hash_password
+from app.services.application_status import record_application_status_change
+from app.services.evaluation import EvaluationService
 
 
 def _sanitize_db_url(url: str) -> str:
@@ -37,20 +51,6 @@ def verify_and_get_db_target() -> str:
         ) from exc
 
     return sanitized
-from app.models.entities import (
-    Application,
-    CandidateProfile,
-    Job,
-    JobSkill,
-    RecruiterNote,
-    RecruiterProfile,
-    Resume,
-    User,
-)
-from app.models.enums import ApplicationStatus, JobStatus, ProcessingStatus, UserRole
-from app.security.passwords import hash_password
-from app.services.application_status import record_application_status_change
-from app.services.evaluation import EvaluationService
 
 
 def seed_database() -> None:

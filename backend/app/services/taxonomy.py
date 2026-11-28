@@ -617,7 +617,7 @@ _HISTORICAL_NEGATION_RE = re.compile(
 )
 
 _LATER_POSITIVE_RE = re.compile(
-    r"\b(?:later|since then|afterward|subsequently|now|currently|since \d{4})\b",
+    r"\b(?:then|later|since then|afterward|subsequently|now|currently|since \d{4})\b",
     re.IGNORECASE,
 )
 
@@ -839,10 +839,23 @@ class SkillTaxonomy:
             if positives and negated:
                 # Check for historical recovery
                 has_hist_neg = any(_HISTORICAL_NEGATION_RE.search(e["clause"]) for e in negated)
-                has_later_pos = any(_LATER_POSITIVE_RE.search(e["clause"]) for e in positives)
-                if has_hist_neg and has_later_pos:
+                later_pos = None
+                for pos in positives:
+                    if _LATER_POSITIVE_RE.search(pos["clause"]):
+                        later_pos = pos
+                        break
+                    # Also check transitional span between preceding negated mention and this positive mention
+                    for neg in negated:
+                        if neg["character_end"] <= pos["character_start"]:
+                            span_between = text[neg["character_end"]:pos["character_start"]]
+                            if _LATER_POSITIVE_RE.search(span_between):
+                                later_pos = pos
+                                break
+                    if later_pos:
+                        break
+
+                if has_hist_neg and later_pos:
                     # Pick the later positive mention
-                    later_pos = next(e for e in positives if _LATER_POSITIVE_RE.search(e["clause"]))
                     supported[canon_name] = later_pos
                 else:
                     # Unresolved contradiction between positive mention and denial

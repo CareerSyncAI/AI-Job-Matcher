@@ -15,10 +15,10 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 
-from app.security.passwords import hash_password
-from app.security.tokens import create_access_token
 from app.models.entities import CandidateProfile, Job, JobSkill, RecruiterProfile, Resume, User
 from app.models.enums import JobStatus, ProcessingStatus, UserRole
+from app.security.passwords import hash_password
+from app.security.tokens import create_access_token
 
 
 @pytest.fixture

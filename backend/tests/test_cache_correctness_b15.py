@@ -15,9 +15,8 @@ import time
 from unittest.mock import MagicMock
 
 import httpx
-import pytest
 
-from app.services.semantic_matcher import AIServiceDiagnosticMatcher, SublinearTFCosineMatcher
+from app.services.semantic_matcher import AIServiceDiagnosticMatcher
 
 
 def test_separator_collision_resistance():

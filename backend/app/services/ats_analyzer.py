@@ -341,8 +341,8 @@ class ATSAnalyzer:
         metric_count = len(metric_matches)
 
         impact_score = 0.0
-        # Verb variety evaluation (target: at least 6 distinct strong action verbs)
-        verb_ratio = min(1.0, len(verbs_found) / 6.0)
+        # Verb variety evaluation (target: at least 5 distinct strong action verbs)
+        verb_ratio = min(1.0, len(verbs_found) / 5.0)
         impact_score += verb_ratio * 50.0
 
         # Metric presence evaluation (target: at least 4 quantifiable accomplishments)
