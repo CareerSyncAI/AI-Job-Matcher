@@ -280,8 +280,14 @@ class DeterministicEvaluationEngine(BaseEvaluationEngine):
                         canon = taxonomy.normalize(s) or s
                         candidate_declared_skills.add(canon.casefold())
 
-        # Combine all candidate competencies
-        all_candidate_skills = set(detected_skills_map.keys()).union(candidate_declared_skills)
+        # Declared skills cannot override an explicit unsupported/negated mention in the resume
+        valid_declared_skills: set[str] = set()
+        for s in candidate_declared_skills:
+            if s not in unsupported_skills_map:
+                valid_declared_skills.add(s)
+
+        # Combine all candidate competencies (demonstrated supported skills + uncontradicted declared skills)
+        all_candidate_skills = set(detected_skills_map.keys()).union(valid_declared_skills)
 
         evaluated_requirements: list[EvaluatedRequirement] = []
         evaluated_skills_records: list[dict[str, Any]] = []
@@ -323,27 +329,31 @@ class DeterministicEvaluationEngine(BaseEvaluationEngine):
                     confidence = EvidenceConfidence.HIGH
                     evidence_kind = EvidenceKind.DIRECT
                     claim_text = f"Directly matched skill from resume: {job_skill.name}"
+                    source_sec = "unknown"
+                    claim_str = f"Documented proficiency in {job_skill.name}."
                 else:
                     snippet_text = None
                     char_start = None
                     char_end = None
                     confidence = EvidenceConfidence.MEDIUM
                     evidence_kind = EvidenceKind.DIRECT
-                    claim_text = f"Skill '{job_skill.name}' declared in candidate profile credentials"
+                    claim_text = f"Candidate declared {job_skill.name}"
+                    source_sec = "candidate_profile"
+                    claim_str = f"Candidate declared {job_skill.name}"
 
                 evidence_claims_records.append({
                     "id": claim_id,
                     "claim_type": "skill_match",
                     "claim_text": claim_text,
                     "source_snippet": snippet_text,
-                    "source_section": "candidate_profile" if snippet_text is None else "unknown",
+                    "source_section": source_sec,
                     "character_start": char_start,
                     "character_end": char_end,
                     "confidence": confidence,
                     "evidence_kind": evidence_kind,
                     "type": "matched",
                     "requirement": job_skill.name,
-                    "claim": f"Documented proficiency in {job_skill.name}.",
+                    "claim": claim_str,
                     "required": job_skill.required,
                     "details": snippet_text,
                 })
