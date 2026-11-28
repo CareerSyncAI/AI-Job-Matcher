@@ -85,3 +85,34 @@ On the reviewed backend, learning, third-party, quoted, bare, and conflicting Fa
 - **Ranking.** Apply for the same job with both the current-denial and demonstrated fixture resumes. Verify `GET /api/v1/jobs/{job_id}/candidates` places the current, fully covered candidate in the higher required-coverage tier. Keep lexical or neural relevance separate from mandatory evidence when checking this ordering.
 
 These fixtures establish synthetic evidence behavior. They do not establish model accuracy or hiring suitability.
+## Evidence comparison against backend e0cd142
+
+The backend export at `e0cd1426468234efe208b6efef590bfc4332b954` reproduced the IDE's **46/46** B5 annotation result. Comparing against AI Services also gave **46/46** direct-credit agreement. The IDE assertion evaluates backend output against the annotations. The owned cross-runtime test runs both implementations.
+
+The harness passes original profile fields and declared skills to AI Services. For the backend it joins headline, summary and section values in the same order with newlines as `resume.extracted_text`, passes declared skills in `candidate.education["skills"]`, and preserves required versus preferred items. This matches the IDE fixture construction. It uses no persisted candidate, tenure estimate, or degree requirement in these ranking comparisons.
+
+| Fixture | Direct-credit agreement | AI exact annotation statuses | Backend correct direct credit | Shared direct-credit errors |
+| --- | ---: | ---: | ---: | ---: |
+| Original | 49/58 | 58/58 | 49/58 | 0 |
+| Cross-domain extension | 46/46 | 46/46 | 46/46 | 0 |
+| Expanded | 95/104 | 104/104 | 95/104 | 0 |
+| Independent challenge | 68/72 | 72/72 | 68/72 | 0 |
+
+### Reproducible disagreements
+
+Codes below are fixture case IDs. `matched` means backend direct credit. AI status and verification type are reported separately from that binary view.
+
+| Case | Requirement | Reference and AI | Backend |
+| --- | --- | --- | --- |
+| `api-third-party` | Required FastAPI | Insufficient, third-party activity | Matched |
+| `api-quoted` | Required Python and FastAPI | Insufficient, quoted requirements | Matched |
+| `api-stuffing` | Required Python and FastAPI, preferred Docker | Insufficient, bare mention | Matched |
+| `api-conflict` | Required FastAPI | Insufficient, conflicting claims | Matched |
+| `stream-lead` | Required Kafka and Spark | Supported, demonstrated use | Not detected |
+| `forecast-demand-direct` | Required Python, preferred Machine Learning | Supported, demonstrated use | Not detected |
+| `etl-delivery-direct` | Required Airflow | Supported, demonstrated use | Not detected |
+| `stream-observability-direct` | Required Kafka | Supported, demonstrated use | Not detected |
+
+Academic AP, healthcare keyword lists, third-party Airflow and sparse Kafka agree on the binary direct-credit decision. Sparse Kafka has AI status `insufficient_information` and backend status `not_detected`. This illustrates the limit of the binary comparison. Both extractors matched reference tenure for 36/36 raw resumes. Expected section presence matched in 34/36 AI Services and 29/36 backend ATS cases. Section presence is measured separately from tenure.
+
+Export `e0cd142` with `git archive`, place the AI checkout's `ai-services/src` and `ai-services/fixtures` beside that export's `backend/`, then copy in the owned `backend/tests/test_cross_runtime_evidence_benchmark.py`. From the exported backend run `python -m pytest -q -s tests/test_cross_runtime_evidence_benchmark.py`. The IDE test `test_cross_runtime_direct_evidence_alignment_46_comparisons` additionally needs read access to the Git repository because it reads the fixture with `git show d09a0c6:...`. The harness prints exact requirement rows, reference labels, a coverage-tier-first ranking tally, and separate counts for shared errors.
