@@ -40,13 +40,20 @@ from app.models.enums import (
 from app.models.mixins import TimestampMixin
 
 
+def _enum_values(enum_cls):
+    return [member.value for member in enum_cls]
+
+
 class User(TimestampMixin, Base):
     __tablename__ = "users"
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
     email: Mapped[str] = mapped_column(String(320), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(512))
-    role: Mapped[UserRole] = mapped_column(Enum(UserRole, name="user_role"), index=True)
+    role: Mapped[UserRole] = mapped_column(
+        Enum(UserRole, name="user_role", values_callable=_enum_values),
+        index=True,
+    )
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
 
     recruiter_profile: Mapped[RecruiterProfile | None] = relationship(back_populates="user")
@@ -110,7 +117,10 @@ class Job(TimestampMixin, Base):
     experience_min_years: Mapped[float] = mapped_column(Float, default=0)
     education_required: Mapped[str] = mapped_column(String(32), default="Any")
     description: Mapped[str] = mapped_column(Text)
-    status: Mapped[JobStatus] = mapped_column(Enum(JobStatus, name="job_status"), default=JobStatus.DRAFT)
+    status: Mapped[JobStatus] = mapped_column(
+        Enum(JobStatus, name="job_status", values_callable=_enum_values),
+        default=JobStatus.DRAFT,
+    )
     skills_weight: Mapped[int] = mapped_column(Integer, default=35)
     experience_weight: Mapped[int] = mapped_column(Integer, default=35)
     education_weight: Mapped[int] = mapped_column(Integer, default=15)
@@ -158,10 +168,13 @@ class Resume(TimestampMixin, Base):
     byte_size: Mapped[int] = mapped_column(Integer)
     sha256: Mapped[str] = mapped_column(String(64))
     processing_status: Mapped[ProcessingStatus] = mapped_column(
-        Enum(ProcessingStatus, name="processing_status"), default=ProcessingStatus.QUEUED, index=True
+        Enum(ProcessingStatus, name="processing_status", values_callable=_enum_values),
+        default=ProcessingStatus.QUEUED,
+        index=True,
     )
     needs_attention_reason: Mapped[AttentionReason | None] = mapped_column(
-        Enum(AttentionReason, name="attention_reason")
+        Enum(AttentionReason, name="attention_reason", values_callable=_enum_values),
+        nullable=True,
     )
     parser_method: Mapped[str | None] = mapped_column(String(32))
     extracted_text: Mapped[str | None] = mapped_column(Text)
@@ -306,7 +319,9 @@ class EvaluationRun(TimestampMixin, Base):
         Uuid(as_uuid=True), ForeignKey("applications.id", ondelete="RESTRICT"), index=True
     )
     status: Mapped[EvaluationStatus] = mapped_column(
-        Enum(EvaluationStatus, name="evaluation_status"), default=EvaluationStatus.QUEUED, index=True
+        Enum(EvaluationStatus, name="evaluation_status", values_callable=_enum_values),
+        default=EvaluationStatus.QUEUED,
+        index=True,
     )
     parser_version: Mapped[str | None] = mapped_column(String(128))
     extractor_version: Mapped[str | None] = mapped_column(String(128))
@@ -364,7 +379,7 @@ class EvaluatedSkill(Base):
     )
     name: Mapped[str] = mapped_column(String(255))
     status: Mapped[EvaluatedSkillStatus] = mapped_column(
-        Enum(EvaluatedSkillStatus, name="evaluated_skill_status")
+        Enum(EvaluatedSkillStatus, name="evaluated_skill_status", values_callable=_enum_values)
     )
     evidence_ref: Mapped[str | None] = mapped_column(String(255))
 
@@ -387,9 +402,11 @@ class EvidenceClaim(Base):
     character_start: Mapped[int | None] = mapped_column(Integer)
     character_end: Mapped[int | None] = mapped_column(Integer)
     confidence: Mapped[EvidenceConfidence | None] = mapped_column(
-        Enum(EvidenceConfidence, name="evidence_confidence")
+        Enum(EvidenceConfidence, name="evidence_confidence", values_callable=_enum_values)
     )
-    evidence_kind: Mapped[EvidenceKind | None] = mapped_column(Enum(EvidenceKind, name="evidence_kind"))
+    evidence_kind: Mapped[EvidenceKind | None] = mapped_column(
+        Enum(EvidenceKind, name="evidence_kind", values_callable=_enum_values)
+    )
 
     match_result: Mapped[MatchResult] = relationship(back_populates="evidence_claims")
 

@@ -319,7 +319,6 @@ def test_postgres_upgrade_from_0002_preserves_data_and_fks(pg_engine):
     analysis_indexes = {idx["name"] for idx in inspector.get_indexes("resume_analysis_runs")}
     assert "uq_resume_analysis_runs_one_active" in analysis_indexes
     assert "uq_resume_analysis_runs_retry_of_run_id" in analysis_indexes
-    assert "uq_resume_analysis_runs_retry_of_run_id" in analysis_indexes
 
 
 def test_postgres_single_active_analysis_run_and_atomic_claim(pg_engine):
