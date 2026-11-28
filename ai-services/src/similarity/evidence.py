@@ -20,7 +20,7 @@ _LEARNING = re.compile(
 )
 _DEMONSTRATION = re.compile(
     r"\b(?:built|developed|implemented|use|uses|used|using|created|maintained|deployed|designed|managed|"
-    r"spearheaded|led|architected|engineered|operated|configured|proficient|experienced|"
+    r"spearheaded|led|architected|engineered|operated|configured|build|deploy|implement|configure|operate|maintain|proficient|experienced|"
     r"expertise|years? of experience|worked with)\b",
     re.IGNORECASE,
 )
@@ -32,16 +32,26 @@ _LATER_POSITIVE = re.compile(
     r"\b(?:later|since then|afterward|subsequently|now|currently|since \d{4})\b",
     re.IGNORECASE,
 )
-_THIRD_PARTY = re.compile(
-    r"^(?:\s*)(?:my employer|our team|the team|the company|the employer|a client|the client|"
-    r"my manager|the manager|my colleague|a colleague|they|he|she|"
-    r"(?:engineers?|developers?|team|staff|contractors?|consultants?)\s+(?:at|from)\s+"
-    r"(?:another|a|an|the|external|third[- ]party)\s+(?:vendor|company|organization|agency|partner|client|firm)|"
-    r"(?:another|third[- ]party|external)\s+(?:vendor|contractor|partner))\b"
-    r"|\b(?:another|third[- ]party|external)\s+(?:vendor|contractor|partner)\b"
-    r"|\bby\s+(?:my|our|the|another)\s+(?:employer|team|company|client|manager|colleague|vendor|contractor)\b",
+_OTHER_PARTICIPANT = (
+    r"(?:(?:my|our|the|an?|another|external|third[- ]party)\s+"
+    r"(?:external\s+)?(?:vendors?|suppliers?|contractors?|partners?|clients?|(?:[\w-]+\s+)?teams?|"
+    r"employers?|companies|company|managers?|colleagues?|consultants?|agency|firm)"
+    r"|(?:engineers?|developers?|staff|team)\s+(?:at|from)\s+"
+    r"(?:another|an?|the|external|third[- ]party)\s+(?:vendors?|company|organization|agency|partners?|clients?|firm))\b"
+)
+_OTHER_SUBJECT = re.compile(rf"^(?:{_OTHER_PARTICIPANT}|they\b|he\b|she\b)", re.IGNORECASE)
+_OTHER_AGENT = re.compile(rf"\bby\s+{_OTHER_PARTICIPANT}", re.IGNORECASE)
+_OTHER_WORK = re.compile(
+    rf"^(?:i\s+)?(?:observed|shadowed|watched|reviewed|assisted|supported|helped|"
+    rf"collaborated\s+with|partnered\s+with|worked\s+with)\s+{_OTHER_PARTICIPANT}",
     re.IGNORECASE,
 )
+_OWN_USE = re.compile(
+    r"\b(?:i|we|personally)\s+(?:used|built|deployed|operated|configured|implemented|maintained)\b"
+    r"|\bto\s+(?:build|deploy|operate|configure|implement|maintain)\b",
+    re.IGNORECASE,
+)
+_LIST_SEPARATOR = re.compile(r"[,;|•]")
 _CLAUSE_CONNECTOR = re.compile(r"(?<=\s)(but|however|although|yet|whereas|while|and)(?=\s)", re.IGNORECASE)
 
 
@@ -59,23 +69,52 @@ def unique_skill_items(values: Iterable[str] | None) -> list[str]:
     return result
 
 
-def unique_profile_lines(candidate_profile: dict[str, Any]) -> list[str]:
+def unique_candidate_skills(values: Iterable[str] | None) -> list[str]:
+    """Deduplicate declared aliases while preserving the first label."""
+    labels = {}
+    for item in unique_skill_items(values):
+        labels.setdefault(skill_key(item), item)
+    return list(labels.values())
+
+
+def skill_key(label: str) -> str:
+    normalized = " ".join(label.casefold().split())
+    entry = ALIAS_LOOKUP.get(normalized)
+    return entry[0].casefold() if entry else normalized
+
+
+def distinct_text_lines(text: str, skills: set[str], seen: set[str]) -> list[str]:
+    """Keep prose intact while dropping exact copies of structured skill lists."""
+    retained = []
+    for line in text.splitlines():
+        line = line.strip()
+        key = " ".join(line.casefold().split())
+        if not key or key in seen:
+            continue
+        items = {
+            skill_key(item) for part in _LIST_SEPARATOR.split(line)
+            if (item := part.strip(" \t-*•"))
+        } if skills else set()
+        if not items or not items <= skills:
+            seen.add(key)
+            retained.append(line)
+    return retained
+
+
+def unique_profile_lines(candidate_profile: dict[str, Any], skills: Iterable[str] = ()) -> list[str]:
     """Collect verbatim profile lines once across headline, summary and sections."""
     sections = candidate_profile.get("sections")
     fields = [candidate_profile.get("headline"), candidate_profile.get("experience_summary")]
     if isinstance(sections, dict):
         fields.extend(sections.values())
 
+    labels = {skill_key(skill) for skill in skills}
     lines: list[str] = []
     seen: set[str] = set()
     for field in fields:
         if not isinstance(field, str):
             continue
-        for line in field.splitlines():
-            key = " ".join(line.casefold().split())
-            if key and key not in seen:
-                seen.add(key)
-                lines.append(line.strip())
+        lines.extend(distinct_text_lines(field, labels, seen))
     return lines
 
 
@@ -90,10 +129,10 @@ def evaluate_skill_evidence(
     candidate_profile: dict[str, Any], job_requisition: dict[str, Any]
 ) -> SkillEvidenceOutput:
     """Evaluate original profile text independently of semantic scoring or chunking."""
-    skills = unique_skill_items(candidate_profile.get("skills"))
+    skills = unique_candidate_skills(candidate_profile.get("skills"))
     # Keep claims in independent fields from becoming one classifier sentence.
-    source_text = "\n".join(unique_profile_lines(candidate_profile))
-    has_substantive_text = len(" ".join([source_text, *skills]).strip()) >= 20
+    source_text = "\n".join(unique_profile_lines(candidate_profile, skills))
+    has_substantive_text = len(" ".join(source_text.split())) >= 20
     evidence_status: dict[str, list[str]] = {
         "supported": [], "not_detected": [], "insufficient_information": [],
     }
@@ -216,7 +255,13 @@ def classify_skill_evidence(
             for mention in pattern.finditer(sentence)
             for connector in _CLAUSE_CONNECTOR.finditer(sentence, mention.start(), mention.end())
         }
+        external_subject = False
         for clause, connector in _clauses(sentence, protected_connectors):
+            actor_clause = clause.lstrip(" \t-*•")
+            external_subject = bool(_OTHER_SUBJECT.match(actor_clause)) or (
+                external_subject and connector == "and" and bool(_DEMONSTRATION.match(actor_clause))
+            )
+            external_work = _OTHER_WORK.match(actor_clause)
             seen_spans: set[tuple[int, int]] = set()
             for term, pattern in patterns:
                 alias = term.casefold()
@@ -236,15 +281,18 @@ def classify_skill_evidence(
                     negative = _NEGATION.search(context)
                     learning = _LEARNING.search(context)
                     demonstration = _DEMONSTRATION.search(context)
-                    actor_is_third_party = bool(_THIRD_PARTY.search(clause))
-                    if negative:
-                        status, evidence_type = "not_detected", "explicit_negation"
-                    elif _quote_encloses_mention(clause, match.start(), match.end()):
+                    actor_is_third_party = external_subject or bool(_OTHER_AGENT.search(clause[match.end():match.end() + 80]))
+                    actor_offset = len(clause) - len(actor_clause)
+                    if external_work and not _OWN_USE.search(actor_clause, external_work.end(), match.start() - actor_offset):
+                        actor_is_third_party = True
+                    if _quote_encloses_mention(clause, match.start(), match.end()):
                         status, evidence_type = "insufficient_information", "quoted_mention"
+                    elif actor_is_third_party:
+                        status, evidence_type = "insufficient_information", "third_party_experience"
+                    elif negative:
+                        status, evidence_type = "not_detected", "explicit_negation"
                     elif learning:
                         status, evidence_type = "insufficient_information", "learning_intent"
-                    elif demonstration and actor_is_third_party:
-                        status, evidence_type = "insufficient_information", "third_party_experience"
                     elif demonstration:
                         status, evidence_type = "supported", "demonstrated_context"
                     else:

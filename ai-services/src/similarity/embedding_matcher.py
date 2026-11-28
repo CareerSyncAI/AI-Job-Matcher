@@ -29,7 +29,13 @@ import numpy as np
 
 from src.similarity.base import BaseSimilarityEngine, SemanticMatchOutput
 from src.similarity.baseline_matcher import BaselineSemanticMatcher
-from src.similarity.evidence import evaluate_skill_evidence, unique_skill_items
+from src.similarity.evidence import (
+    distinct_text_lines,
+    evaluate_skill_evidence,
+    skill_key,
+    unique_candidate_skills,
+    unique_skill_items,
+)
 
 logger = logging.getLogger("careersync.similarity.embedding")
 
@@ -444,9 +450,10 @@ class SentenceEmbeddingMatcher(BaseSimilarityEngine):
 
     def _chunk_candidate_profile_detailed(self, profile: dict[str, Any]) -> dict[str, Any]:
         """Produce structured, tokenizer-aware chunks with complete diagnostic metadata."""
-        headline = (profile.get("headline", "") or "").strip()
-        skills = unique_skill_items(profile.get("skills", []) or [])
-        summary = (profile.get("experience_summary", "") or "").strip()
+        skills = unique_candidate_skills(profile.get("skills"))
+        labels = {skill_key(skill) for skill in skills}
+        seen: set[str] = set()
+        headline = "\n".join(distinct_text_lines(profile.get("headline") or "", labels, seen))
         sections_dict = profile.get("sections") if isinstance(profile.get("sections"), dict) else {}
 
         chunk_records: list[tuple[str, str]] = []  # (chunk_text, section_name)
@@ -470,7 +477,7 @@ class SentenceEmbeddingMatcher(BaseSimilarityEngine):
             for sec_name, sec_content in sections_dict.items():
                 if not sec_content or not isinstance(sec_content, str):
                     continue
-                content_clean = sec_content.strip()
+                content_clean = "\n".join(distinct_text_lines(sec_content, labels, seen))
                 if not content_clean:
                     continue
                 sec_chunks, sec_tokens = self._chunk_text_by_tokens(
@@ -479,8 +486,9 @@ class SentenceEmbeddingMatcher(BaseSimilarityEngine):
                 for c in sec_chunks:
                     chunk_records.append((c, sec_name))
                 total_tokens += sec_tokens
-        elif summary:
-            # Fallback to experience_summary
+        if not any(section != "header" for _, section in chunk_records) and (
+            summary := "\n".join(distinct_text_lines(profile.get("experience_summary") or "", labels, seen))
+        ):
             sum_chunks, sum_tokens = self._chunk_text_by_tokens(
                 summary, prefix="[Experience Summary]"
             )

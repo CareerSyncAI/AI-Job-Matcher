@@ -15,6 +15,7 @@ from typing import Any
 from src.similarity.base import BaseSimilarityEngine, SemanticMatchOutput
 from src.similarity.evidence import (
     evaluate_skill_evidence,
+    unique_candidate_skills,
     unique_profile_lines,
     unique_skill_items,
 )
@@ -45,8 +46,8 @@ class BaselineSemanticMatcher(BaseSimilarityEngine):
         start_time = time.perf_counter()
 
         # 1. Build composite candidate text
-        cand_skills = unique_skill_items(candidate_profile.get("skills", []) or [])
-        candidate_corpus = " ".join([*unique_profile_lines(candidate_profile), *cand_skills]).lower()
+        cand_skills = unique_candidate_skills(candidate_profile.get("skills"))
+        candidate_corpus = " ".join([*unique_profile_lines(candidate_profile, cand_skills), *cand_skills]).lower()
 
         # 2. Build composite job text
         job_title = job_requisition.get("title", "") or ""
