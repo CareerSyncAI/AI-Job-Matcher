@@ -4,6 +4,10 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pytest
+
+pytest.importorskip("pandas")
+
 # Ensure scripts/data_ingestion is on path
 ingestion_dir = str(Path(__file__).resolve().parents[2] / "scripts" / "data_ingestion")
 if ingestion_dir not in sys.path:
