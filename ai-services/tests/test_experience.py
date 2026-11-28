@@ -63,6 +63,29 @@ def test_current_employment_handling(exp_extractor):
     assert entries[0]["duration_months"] > 0
 
 
+@pytest.mark.parametrize("separator", [" at ", "\t@\t", " | ", ","])
+def test_role_organization_separators(exp_extractor, separator):
+    result = exp_extractor.extract(f"Research Engineer{separator}Apex, Inc.\nSept.\u00a02020 until 12/21")
+    [entry] = result["entries"]
+    assert (entry["role_title"], entry["organization"]) == ("Research Engineer", "Apex, Inc.")
+    assert (entry["start_date"], entry["end_date"]) == ("2020-09", "2021-12")
+
+
+def test_long_layout_whitespace_and_near_miss_date(exp_extractor):
+    whitespace = "\t " * 25_000
+    text = (
+        f"Research{whitespace}Engineer, Apex\n"
+        f"Sep{whitespace}unknown\n"
+        f"Sep{whitespace}2020 until Dec 2021"
+    )
+    [entry] = exp_extractor.extract(text)["entries"]
+    assert (entry["start_date"], entry["end_date"]) == ("2020-09", "2021-12")
+
+    [entry] = exp_extractor.extract(f"Research{whitespace}Engineer\n2020 - 2021")["entries"]
+    assert entry["role_title"] == f"Research{whitespace}Engineer"
+    assert entry["organization"] == "Organization"
+
+
 def test_education_extractor(edu_extractor):
     text = """
     Master of Science in Computer Science, Stanford University (2018 - 2020)

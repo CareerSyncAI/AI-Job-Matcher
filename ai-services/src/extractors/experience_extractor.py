@@ -105,7 +105,7 @@ class ExperienceExtractor:
     def _parse_single_date(self, text: str) -> datetime | None:
         text = text.strip().lower()
         # Pattern 1: Month Year (e.g. 'Jan 2021', 'January 2020')
-        m1 = re.search(r"([a-z]{3,15})\.?[ \t]+((?:19|20)\d{2})", text)
+        m1 = re.fullmatch(r"([a-z]+)\.?\s+((?:19|20)\d{2})", text)
         if m1:
             m_str, y_str = m1.group(1), m1.group(2)
             month = MONTH_MAP.get(m_str[:3], 1)
@@ -139,8 +139,9 @@ class ExperienceExtractor:
         if not candidate_line and current_idx > 0:
             candidate_line = lines[current_idx - 1].strip()
 
-        # Heuristic split by 'at', '@', '|', or ','
-        parts = re.split(r"[ \t]+(?:at|@|\|)[ \t]+|,", candidate_line, maxsplit=1)
+        # Match the separator itself. Consuming a leading whitespace run in an
+        # unanchored search can rescan that run from every starting position.
+        parts = re.split(r"(?<=[ \t])(?:at|@|\|)(?=[ \t])|,", candidate_line, maxsplit=1)
         if len(parts) == 2:
             return parts[0].strip() or "Engineer", parts[1].strip() or "Organization"
         elif candidate_line:
