@@ -78,7 +78,6 @@ export default function CandidateMatchResultsPage() {
       }
 
       try {
-        setLoading(true);
         setErrorStatus(null);
         setErrorMessage(null);
         const queryParam = runId ? `?run_id=${encodeURIComponent(runId)}` : "";
@@ -123,20 +122,39 @@ export default function CandidateMatchResultsPage() {
   }, [applicationId, runId, useDevFixture, refreshKey]);
 
   // Safe normalized arrays
-  const matchedSkillsList = useMemo(() => Array.isArray(data?.matched_skills) ? data.matched_skills : [], [data]);
-  const missingSkillsList = useMemo(() => Array.isArray(data?.missing_skills) ? data.missing_skills : [], [data]);
-  const transferableSkillsList = useMemo(() => Array.isArray(data?.transferable_skills) ? data.transferable_skills : [], [data]);
-  const skillEvidenceList = useMemo(() => Array.isArray(data?.skill_evidence) ? data.skill_evidence : [], [data]);
-  const recommendationsList = useMemo(() => Array.isArray(data?.recommendations) ? data.recommendations : [], [data]);
+  const matchedSkills = data?.matched_skills;
+  const missingSkills = data?.missing_skills;
+  const transferableSkills = data?.transferable_skills;
+  const skillEvidence = data?.skill_evidence;
+  const recommendations = data?.recommendations;
+
+  const matchedSkillsList = useMemo(
+    () => (Array.isArray(matchedSkills) ? matchedSkills : []),
+    [matchedSkills]
+  );
+  const missingSkillsList = useMemo(
+    () => (Array.isArray(missingSkills) ? missingSkills : []),
+    [missingSkills]
+  );
+  const transferableSkillsList = useMemo(
+    () => (Array.isArray(transferableSkills) ? transferableSkills : []),
+    [transferableSkills]
+  );
+  const skillEvidenceList = useMemo(
+    () => (Array.isArray(skillEvidence) ? skillEvidence : []),
+    [skillEvidence]
+  );
+  const recommendationsList = useMemo(
+    () => (Array.isArray(recommendations) ? recommendations : []),
+    [recommendations]
+  );
 
   // Derived state
   const isCompleted = data?.evaluation_status === "completed" && typeof data?.overall_match_score === "number";
   const isPending = data?.evaluation_status === "pending" || data?.evaluation_status === "queued" || data?.evaluation_status === "running";
   const isFailed = data?.evaluation_status === "failed";
 
-  const scoreTier = useMemo(() => {
-    return getMatchScoreTier(data?.overall_match_score);
-  }, [data?.overall_match_score]);
+  const scoreTier = getMatchScoreTier(data?.overall_match_score);
 
   // Skill requirement & type lookup
   const skillRequirementMap = useMemo(() => {
@@ -166,6 +184,19 @@ export default function CandidateMatchResultsPage() {
   const totalDirectRequirements = matchedCount + missingCount;
   const totalSkillsEncountered = matchedCount + transferableCount + missingCount;
 
+  // Separate required vs preferred missing skills
+  const missingRequiredSkills = useMemo(() => {
+    return missingSkillsList.filter(
+      (s) => skillRequirementMap.get(s.toLowerCase())?.required === true
+    );
+  }, [missingSkillsList, skillRequirementMap]);
+
+  const missingPreferredSkills = useMemo(() => {
+    return missingSkillsList.filter(
+      (s) => skillRequirementMap.get(s.toLowerCase())?.required === false
+    );
+  }, [missingSkillsList, skillRequirementMap]);
+
   // Filtered evidence list
   const filteredEvidence = useMemo(() => {
     return skillEvidenceList.filter((item: SkillEvidenceItem) => {
@@ -186,18 +217,18 @@ export default function CandidateMatchResultsPage() {
     });
   }, [skillEvidenceList, evidenceFilter, evidenceSearch]);
 
-  // Strengths and Weaknesses derived directly from backend response data
-  const { strengths, weaknesses } = useMemo(() => {
+  // Strengths and Focus Areas derived directly from backend response data
+  const { strengths, focusAreas } = useMemo(() => {
     const str: { title: string; detail: string; badge?: string }[] = [];
     const weak: { title: string; detail: string; badge?: string }[] = [];
 
-    if (!data) return { strengths: str, weaknesses: weak };
+    if (!data) return { strengths: str, focusAreas: weak };
 
     // 1. Direct matched skills
     if (matchedCount > 0) {
       str.push({
         title: `${matchedCount} Direct Skill Match${matchedCount > 1 ? "es" : ""}`,
-        detail: `Direct evidence matching role requirements: ${matchedSkillsList.slice(0, 4).join(", ")}${matchedCount > 4 ? ` (+${matchedCount - 4} more)` : ""}.`,
+        detail: `Direct evidence satisfying role requirements: ${matchedSkillsList.slice(0, 4).join(", ")}${matchedCount > 4 ? ` (+${matchedCount - 4} more)` : ""}.`,
         badge: "Direct Evidence",
       });
     }
@@ -206,7 +237,7 @@ export default function CandidateMatchResultsPage() {
     if (transferableCount > 0) {
       str.push({
         title: `${transferableCount} Transferable Competenc${transferableCount > 1 ? "ies" : "y"}`,
-        detail: `Adjacent capabilities identified via ESCO taxonomy: ${transferableSkillsList.slice(0, 3).join(", ")}${transferableCount > 3 ? ` (+${transferableCount - 3} more)` : ""}.`,
+        detail: `Adjacent capabilities identified via ESCO ontology: ${transferableSkillsList.slice(0, 3).join(", ")}${transferableCount > 3 ? ` (+${transferableCount - 3} more)` : ""}.`,
         badge: "Transferable",
       });
     }
@@ -226,8 +257,8 @@ export default function CandidateMatchResultsPage() {
       } else if (rYears > 0 && cYears < rYears) {
         const gap = (rYears - cYears).toFixed(1);
         weak.push({
-          title: "Experience Tenure Deficit",
-          detail: `Documented tenure (${cYears} yrs) is below the requested ${rYears} years (${gap} yr delta).`,
+          title: "Experience Tenure Differential",
+          detail: `Documented tenure (${cYears} yrs) is below requested ${rYears} years (${gap} yr delta). Highlight intensive project impact to offset tenure.`,
           badge: "Tenure Gap",
         });
       }
@@ -238,64 +269,66 @@ export default function CandidateMatchResultsPage() {
       const eduScore = data.education.alignment_score ?? 0;
       if (eduScore >= 80) {
         str.push({
-          title: "Education Requirement Fulfilled",
-          detail: `Documented credential (${data.education.candidate_degree || "Degree"}) satisfies the required ${data.education.required_education || "standard"} (${Math.round(eduScore)}% alignment).`,
+          title: "Education Requirement Satisfied",
+          detail: `Documented credential (${data.education.candidate_degree || "Degree"}) satisfies requested ${data.education.required_education || "standard"} (${Math.round(eduScore)}% alignment).`,
           badge: "Education Met",
         });
       } else if (eduScore < 80) {
         weak.push({
-          title: "Education Requirement Mismatch",
-          detail: `Documented credential (${data.education.candidate_degree || "Unspecified"}) does not fully align with requested ${data.education.required_education || "level"}.`,
+          title: "Education Alignment Opportunity",
+          detail: `Documented credential (${data.education.candidate_degree || "Unspecified"}) differs from requested ${data.education.required_education || "level"}. Relevant practical experience frequently bridges this difference.`,
           badge: "Education Gap",
         });
       }
     }
 
-    // 5. Missing skills
-    if (missingCount > 0) {
-      const missingRequired = missingSkillsList.filter(
-        (s) => skillRequirementMap.get(s.toLowerCase())?.required === true
-      );
-      const missingPreferred = missingSkillsList.filter(
-        (s) => skillRequirementMap.get(s.toLowerCase())?.required === false
-      );
+    // 5. Missing skills split into Required vs Preferred
+    if (missingRequiredSkills.length > 0) {
+      weak.push({
+        title: `${missingRequiredSkills.length} Required Skill Gap${missingRequiredSkills.length > 1 ? "s" : ""}`,
+        detail: `Mandatory skills not detected in current resume: ${missingRequiredSkills.slice(0, 4).join(", ")}${missingRequiredSkills.length > 4 ? ` (+${missingRequiredSkills.length - 4} more)` : ""}. If experienced in these, add them to your resume.`,
+        badge: "Mandatory Requirement",
+      });
+    }
 
-      if (missingRequired.length > 0) {
-        weak.push({
-          title: `${missingRequired.length} Required Skill Gap${missingRequired.length > 1 ? "s" : ""} (Not Detected)`,
-          detail: `Mandatory role requirements not detected in candidate evidence: ${missingRequired.slice(0, 4).join(", ")}${missingRequired.length > 4 ? ` (+${missingRequired.length - 4} more)` : ""}.`,
-          badge: "Mandatory Gap",
-        });
-      }
+    if (missingPreferredSkills.length > 0) {
+      weak.push({
+        title: `${missingPreferredSkills.length} Preferred Skill${missingPreferredSkills.length > 1 ? "s" : ""} (Growth Opportunity)`,
+        detail: `Optional nice-to-have capabilities not detected: ${missingPreferredSkills.slice(0, 4).join(", ")}${missingPreferredSkills.length > 4 ? ` (+${missingPreferredSkills.length - 4} more)` : ""}. Missing preferred skills do not disqualify you from consideration.`,
+        badge: "Preferred Area",
+      });
+    }
 
-      if (missingPreferred.length > 0) {
-        weak.push({
-          title: `${missingPreferred.length} Preferred Skill${missingPreferred.length > 1 ? "s" : ""} (Growth Area)`,
-          detail: `Optional nice-to-have capabilities not detected: ${missingPreferred.slice(0, 4).join(", ")}${missingPreferred.length > 4 ? ` (+${missingPreferred.length - 4} more)` : ""}. These are non-mandatory enhancement opportunities.`,
-          badge: "Preferred Area",
-        });
-      }
-
-      if (missingRequired.length === 0 && missingPreferred.length === 0) {
-        weak.push({
-          title: `${missingCount} Skill Gap${missingCount > 1 ? "s" : ""} (Not Detected)`,
-          detail: `Requisition skills not detected in candidate evidence: ${missingSkillsList.slice(0, 4).join(", ")}${missingCount > 4 ? ` (+${missingCount - 4} more)` : ""}.`,
-          badge: "Skill Gap",
-        });
-      }
+    if (missingCount > 0 && missingRequiredSkills.length === 0 && missingPreferredSkills.length === 0) {
+      weak.push({
+        title: `${missingCount} Skill Gap${missingCount > 1 ? "s" : ""} (Not Detected)`,
+        detail: `Requisition skills not detected in candidate evidence: ${missingSkillsList.slice(0, 4).join(", ")}${missingCount > 4 ? ` (+${missingCount - 4} more)` : ""}.`,
+        badge: "Skill Gap",
+      });
     }
 
     // 6. Actionable recommendations from backend
     if (recommendationsList.length > 0) {
       weak.push({
         title: "Actionable Resume Enhancements",
-        detail: `Review ${recommendationsList.length} targeted recommendation${recommendationsList.length > 1 ? "s" : ""} to emphasize missing keywords or relevant coursework.`,
+        detail: `Review ${recommendationsList.length} evidence-backed recommendation${recommendationsList.length > 1 ? "s" : ""} to strengthen your application profile.`,
         badge: "Growth Action",
       });
     }
 
-    return { strengths: str, weaknesses: weak };
-  }, [data, matchedCount, transferableCount, missingCount, matchedSkillsList, missingSkillsList, transferableSkillsList, recommendationsList, skillRequirementMap]);
+    return { strengths: str, focusAreas: weak };
+  }, [
+    data,
+    matchedCount,
+    transferableCount,
+    missingCount,
+    matchedSkillsList,
+    missingSkillsList,
+    transferableSkillsList,
+    recommendationsList,
+    missingRequiredSkills,
+    missingPreferredSkills,
+  ]);
 
   return (
     <ProtectedRoute allowedRoles={["candidate"]}>
@@ -305,7 +338,7 @@ export default function CandidateMatchResultsPage() {
           <div className="flex items-center gap-2 text-xs">
             <Link
               href="/dashboard/applications"
-              className={`font-semibold inline-flex items-center gap-1 transition ${
+              className={`font-semibold inline-flex items-center gap-1 transition focus:outline-none focus:ring-2 focus:ring-emerald-400 rounded-lg p-1 ${
                 isDark ? "text-slate-400 hover:text-slate-200" : "text-slate-600 hover:text-slate-900"
               }`}
             >
@@ -341,7 +374,7 @@ export default function CandidateMatchResultsPage() {
               type="button"
               onClick={handleRefresh}
               disabled={loading}
-              className={`text-xs font-semibold px-3.5 py-1.5 rounded-xl border transition ${
+              className={`text-xs font-semibold px-3.5 py-1.5 rounded-xl border transition focus:outline-none focus:ring-2 focus:ring-emerald-400 cursor-pointer ${
                 isDark
                   ? "bg-slate-900 border-slate-800 text-slate-300 hover:bg-slate-800"
                   : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50 shadow-xs"
@@ -409,14 +442,14 @@ export default function CandidateMatchResultsPage() {
             <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
               <Link
                 href="/dashboard/applications"
-                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold rounded-xl transition"
+                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold rounded-xl transition focus:outline-none focus:ring-2 focus:ring-emerald-400"
               >
                 Back to My Applications
               </Link>
               <button
                 type="button"
                 onClick={handleRefresh}
-                className={`px-4 py-2 text-xs font-semibold rounded-xl border transition ${
+                className={`px-4 py-2 text-xs font-semibold rounded-xl border transition cursor-pointer focus:outline-none focus:ring-2 focus:ring-slate-400 ${
                   isDark ? "bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700" : "bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200"
                 }`}
               >
@@ -464,7 +497,7 @@ export default function CandidateMatchResultsPage() {
               <button
                 type="button"
                 onClick={handleRefresh}
-                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold rounded-xl transition"
+                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold rounded-xl transition cursor-pointer focus:outline-none focus:ring-2 focus:ring-emerald-400"
               >
                 {isFailed ? "Retry Evaluation Check" : "Check Evaluation Status"}
               </button>
@@ -483,6 +516,32 @@ export default function CandidateMatchResultsPage() {
         {/* SUCCESSFUL EVALUATION DASHBOARD */}
         {!loading && !errorStatus && isCompleted && data && (
           <>
+            {/* Algorithmic Decision Support Disclaimer */}
+            <section
+              role="note"
+              aria-label="AI Evaluation Transparency Notice"
+              className={`p-3.5 sm:p-4 rounded-xl border text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                isDark
+                  ? "bg-slate-900/60 border-slate-800 text-slate-300"
+                  : "bg-slate-50 border-slate-200 text-slate-700"
+              }`}
+            >
+              <div>
+                <span className="font-bold text-emerald-400">Algorithmic Compatibility Index: </span>
+                <span className={isDark ? "text-slate-400" : "text-slate-600"}>
+                  This score reflects deterministic semantic matching between your profile credentials and the job description. It serves as an assistive compatibility aid, <strong>not a guaranteed hiring probability</strong> or automated hiring decision.
+                </span>
+              </div>
+              <div className="shrink-0">
+                <Link
+                  href="/dashboard/resume"
+                  className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 hover:bg-emerald-500/20 transition inline-block"
+                >
+                  Edit in Resume Studio
+                </Link>
+              </div>
+            </section>
+
             {/* Header Job Summary Banner */}
             <div
               className={`p-6 sm:p-8 rounded-2xl border transition-all relative overflow-hidden ${
@@ -612,18 +671,20 @@ export default function CandidateMatchResultsPage() {
 
                 {/* Metric 4: Missing Skills Gap */}
                 <div className={`p-3 rounded-xl border ${isDark ? "bg-slate-950/60 border-slate-800/80" : "bg-slate-50 border-slate-200/80"}`}>
-                  <span className="text-slate-400 text-[11px] block font-medium">Skill Gaps</span>
+                  <span className="text-slate-400 text-[11px] block font-medium">Required Gaps</span>
                   <div className="flex items-baseline gap-1 mt-0.5">
-                    <span className={`text-base font-bold font-mono ${missingCount === 0 ? "text-emerald-500" : "text-amber-500"}`}>
-                      {missingCount}
+                    <span className={`text-base font-bold font-mono ${missingRequiredSkills.length === 0 ? "text-emerald-500" : "text-rose-400"}`}>
+                      {missingRequiredSkills.length}
                     </span>
-                    <span className="text-slate-400 text-xs">{missingCount === 0 ? "All met" : "to address"}</span>
+                    <span className="text-slate-400 text-xs">
+                      {missingRequiredSkills.length === 0 ? "All met" : "mandatory"}
+                    </span>
                   </div>
                 </div>
               </div>
             </div>
 
-            {/* STRENGTHS AND WEAKNESSES ANALYSIS (KEY FEATURE) */}
+            {/* STRENGTHS AND FOCUS AREAS ANALYSIS */}
             <div
               className={`p-6 sm:p-7 rounded-2xl border space-y-5 ${
                 isDark ? "bg-slate-900 border-slate-800 text-slate-100" : "bg-white border-slate-200 text-slate-900 shadow-xs"
@@ -692,7 +753,7 @@ export default function CandidateMatchResultsPage() {
                   )}
                 </div>
 
-                {/* Column 2: Weaknesses / Gaps */}
+                {/* Column 2: Focus Areas & Gaps */}
                 <div
                   className={`p-5 rounded-xl border space-y-3 ${
                     isDark ? "bg-amber-950/20 border-amber-500/20" : "bg-amber-50/50 border-amber-200"
@@ -701,16 +762,16 @@ export default function CandidateMatchResultsPage() {
                   <div className="flex items-center justify-between">
                     <h3 className="font-semibold text-xs tracking-wider uppercase text-amber-600 dark:text-amber-400 flex items-center gap-1.5">
                       <IconAlertTriangle size={15} />
-                      Focus Areas &amp; Gaps ({weaknesses.length})
+                      Focus Areas &amp; Gaps ({focusAreas.length})
                     </h3>
                     <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
                       Improvement Target
                     </span>
                   </div>
 
-                  {weaknesses.length > 0 ? (
+                  {focusAreas.length > 0 ? (
                     <ul className="space-y-3 pt-1">
-                      {weaknesses.map((item, idx) => (
+                      {focusAreas.map((item, idx) => (
                         <li key={idx} className="flex items-start gap-2.5 text-xs">
                           <span className="text-amber-500 font-bold shrink-0 mt-0.5">!</span>
                           <div className="space-y-0.5">
@@ -860,7 +921,7 @@ export default function CandidateMatchResultsPage() {
                     isDark ? "border-slate-800/80 text-emerald-400/80" : "border-slate-100 text-emerald-700/80"
                   }`}>
                     <span>Verified Qualification</span>
-                    <span className="font-mono text-[10px]">100% Alignment</span>
+                    <span className="font-mono text-[10px]">Direct Match</span>
                   </div>
                 </div>
 
@@ -888,7 +949,7 @@ export default function CandidateMatchResultsPage() {
                     </div>
 
                     <p className={`text-xs ${isDark ? "text-slate-400" : "text-slate-600"}`}>
-                      Adjacent skills recognized through the ESCO canonical skill taxonomy.
+                      Adjacent capabilities recognized through standard occupational skill ontologies (ESCO).
                     </p>
 
                     <div className="flex flex-wrap gap-1.5 pt-1">
@@ -945,7 +1006,7 @@ export default function CandidateMatchResultsPage() {
                     </div>
 
                     <p className={`text-xs ${isDark ? "text-slate-400" : "text-slate-600"}`}>
-                      Qualifications from the job posting not detected in candidate evidence.
+                      Job posting qualifications not detected in your current profile evidence.
                     </p>
 
                     <div className="flex flex-wrap gap-1.5 pt-1">
@@ -1000,7 +1061,9 @@ export default function CandidateMatchResultsPage() {
                     isDark ? "border-slate-800/80 text-amber-400/80" : "border-slate-100 text-amber-800/80"
                   }`}>
                     <span>Target for Profile Optimization</span>
-                    <span className="font-mono text-[10px]">High Impact</span>
+                    <span className="font-mono text-[10px]">
+                      {missingRequiredSkills.length > 0 ? "High Priority" : "Preferred Only"}
+                    </span>
                   </div>
                 </div>
               </div>
@@ -1239,7 +1302,7 @@ export default function CandidateMatchResultsPage() {
                   <button
                     type="button"
                     onClick={() => setEvidenceFilter("all")}
-                    className={`px-3 py-1 rounded-lg border font-medium transition ${
+                    className={`px-3 py-1 rounded-lg border font-medium transition cursor-pointer ${
                       evidenceFilter === "all"
                         ? isDark ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/30" : "bg-emerald-50 text-emerald-800 border-emerald-300"
                         : isDark ? "bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200" : "bg-slate-100 border-slate-200 text-slate-600 hover:text-slate-900"
@@ -1251,7 +1314,7 @@ export default function CandidateMatchResultsPage() {
                   <button
                     type="button"
                     onClick={() => setEvidenceFilter("matched")}
-                    className={`px-3 py-1 rounded-lg border font-medium transition ${
+                    className={`px-3 py-1 rounded-lg border font-medium transition cursor-pointer ${
                       evidenceFilter === "matched"
                         ? isDark ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/30" : "bg-emerald-50 text-emerald-800 border-emerald-300"
                         : isDark ? "bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200" : "bg-slate-100 border-slate-200 text-slate-600 hover:text-slate-900"
@@ -1263,7 +1326,7 @@ export default function CandidateMatchResultsPage() {
                   <button
                     type="button"
                     onClick={() => setEvidenceFilter("transferable")}
-                    className={`px-3 py-1 rounded-lg border font-medium transition ${
+                    className={`px-3 py-1 rounded-lg border font-medium transition cursor-pointer ${
                       evidenceFilter === "transferable"
                         ? isDark ? "bg-teal-500/20 text-teal-300 border-teal-500/30" : "bg-teal-50 text-teal-800 border-teal-300"
                         : isDark ? "bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200" : "bg-slate-100 border-slate-200 text-slate-600 hover:text-slate-900"
@@ -1275,7 +1338,7 @@ export default function CandidateMatchResultsPage() {
                   <button
                     type="button"
                     onClick={() => setEvidenceFilter("not_detected")}
-                    className={`px-3 py-1 rounded-lg border font-medium transition ${
+                    className={`px-3 py-1 rounded-lg border font-medium transition cursor-pointer ${
                       evidenceFilter === "not_detected"
                         ? isDark ? "bg-amber-500/20 text-amber-300 border-amber-500/30" : "bg-amber-50 text-amber-800 border-amber-300"
                         : isDark ? "bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200" : "bg-slate-100 border-slate-200 text-slate-600 hover:text-slate-900"
@@ -1379,7 +1442,7 @@ export default function CandidateMatchResultsPage() {
                           setEvidenceFilter("all");
                           setEvidenceSearch("");
                         }}
-                        className="mt-2 text-xs text-emerald-500 font-semibold hover:underline"
+                        className="mt-2 text-xs text-emerald-500 font-semibold hover:underline cursor-pointer"
                       >
                         Reset filters
                       </button>
@@ -1388,6 +1451,80 @@ export default function CandidateMatchResultsPage() {
                 </div>
               </div>
             )}
+
+            {/* CLEAR NEXT ACTIONS FOR CANDIDATE */}
+            <section
+              aria-label="Recommended Candidate Next Actions"
+              className={`p-6 sm:p-7 rounded-2xl border space-y-4 ${
+                isDark ? "bg-slate-900 border-slate-800 text-slate-100" : "bg-white border-slate-200 text-slate-900 shadow-xs"
+              }`}
+            >
+              <div className="flex items-center gap-2">
+                <span className="text-base font-bold">Recommended Candidate Next Actions</span>
+              </div>
+              <p className={`text-xs ${isDark ? "text-slate-400" : "text-slate-600"}`}>
+                Based on your match evaluation, here are concrete steps to maximize your chances:
+              </p>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+                <Link
+                  href="/dashboard/resume"
+                  className={`p-4 rounded-xl border transition flex flex-col justify-between focus:outline-none focus:ring-2 focus:ring-emerald-400 ${
+                    isDark
+                      ? "bg-slate-950/70 border-slate-800 hover:border-emerald-500/40 text-slate-200"
+                      : "bg-slate-50 border-slate-200 hover:border-emerald-500/40 text-slate-800"
+                  }`}
+                >
+                  <div className="space-y-1">
+                    <span className="font-semibold text-xs text-emerald-400 block">1. Enhance in Resume Studio</span>
+                    <p className={`text-[11px] leading-relaxed ${isDark ? "text-slate-400" : "text-slate-600"}`}>
+                      Add missing keywords and quantify achievements to improve automated indexing.
+                    </p>
+                  </div>
+                  <span className="text-[11px] font-semibold text-emerald-500 mt-3 inline-block">
+                    Open Resume Studio →
+                  </span>
+                </Link>
+
+                <Link
+                  href="/dashboard/jobs"
+                  className={`p-4 rounded-xl border transition flex flex-col justify-between focus:outline-none focus:ring-2 focus:ring-emerald-400 ${
+                    isDark
+                      ? "bg-slate-950/70 border-slate-800 hover:border-emerald-500/40 text-slate-200"
+                      : "bg-slate-50 border-slate-200 hover:border-emerald-500/40 text-slate-800"
+                  }`}
+                >
+                  <div className="space-y-1">
+                    <span className="font-semibold text-xs text-emerald-400 block">2. Explore Similar Positions</span>
+                    <p className={`text-[11px] leading-relaxed ${isDark ? "text-slate-400" : "text-slate-600"}`}>
+                      Find open requisitions where your direct skill matches are in high demand.
+                    </p>
+                  </div>
+                  <span className="text-[11px] font-semibold text-emerald-500 mt-3 inline-block">
+                    Browse Open Roles →
+                  </span>
+                </Link>
+
+                <Link
+                  href="/dashboard/applications"
+                  className={`p-4 rounded-xl border transition flex flex-col justify-between focus:outline-none focus:ring-2 focus:ring-emerald-400 ${
+                    isDark
+                      ? "bg-slate-950/70 border-slate-800 hover:border-emerald-500/40 text-slate-200"
+                      : "bg-slate-50 border-slate-200 hover:border-emerald-500/40 text-slate-800"
+                  }`}
+                >
+                  <div className="space-y-1">
+                    <span className="font-semibold text-xs text-emerald-400 block">3. Track Application Status</span>
+                    <p className={`text-[11px] leading-relaxed ${isDark ? "text-slate-400" : "text-slate-600"}`}>
+                      Monitor recruiter pipeline progression and interview invitations.
+                    </p>
+                  </div>
+                  <span className="text-[11px] font-semibold text-emerald-500 mt-3 inline-block">
+                    View Tracker →
+                  </span>
+                </Link>
+              </div>
+            </section>
           </>
         )}
       </div>
