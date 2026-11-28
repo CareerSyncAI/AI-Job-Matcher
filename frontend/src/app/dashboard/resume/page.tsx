@@ -25,6 +25,7 @@ import {
   IconCheckCircle,
   IconAlertTriangle,
 } from "@/components/Icons";
+import { SkeletonCard } from "@/components/SkeletonLoader";
 
 const POLL_INTERVAL_MS = 1600;
 
@@ -557,15 +558,28 @@ export default function ResumePage() {
         {/* Primary Content Area by State */}
         {isLoadingResume && !isDemoPreview ? (
           <div
-            className={`p-10 rounded-2xl border text-center ${
-              isDark
-                ? "bg-slate-900/60 border-slate-800 text-slate-400"
-                : "bg-white border-slate-200 text-slate-500 shadow-sm"
-            }`}
+            role="status"
+            aria-busy="true"
+            aria-label="Checking resume status..."
+            className="space-y-4"
           >
-            <span className="text-sm font-semibold">
-              Checking for candidate resume on file...
-            </span>
+            <div
+              className={`p-6 sm:p-8 rounded-2xl border ${
+                isDark
+                  ? "bg-slate-900/60 border-slate-800 text-slate-400"
+                  : "bg-white border-slate-200 text-slate-500 shadow-sm"
+              }`}
+            >
+              <div className="flex items-center gap-4">
+                <div className="w-10 h-10 rounded-full border-2 border-emerald-500/20 border-t-emerald-500 animate-spin shrink-0" />
+                <div className="space-y-1.5 flex-1">
+                  <div className={`h-4 w-48 rounded-md ${isDark ? "bg-slate-800" : "bg-slate-200"} motion-safe:animate-pulse`} />
+                  <div className={`h-3 w-72 rounded-md ${isDark ? "bg-slate-800/60" : "bg-slate-200/60"} motion-safe:animate-pulse`} />
+                </div>
+              </div>
+            </div>
+            <SkeletonCard isDark={isDark} />
+            <span className="sr-only">Checking for candidate resume on file...</span>
           </div>
         ) : resumeListError && !isDemoPreview ? (
           <div

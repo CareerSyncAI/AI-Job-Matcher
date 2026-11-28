@@ -3,11 +3,12 @@
 import React, { useState, useEffect, useCallback, useMemo } from "react";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
-import api from "@/lib/api";
+import api, { getApiErrorMessage } from "@/lib/api";
 import { useTheme } from "@/lib/theme";
 import { getApplicationStatusLabel } from "@/lib/applicationStatus";
 import { ProtectedRoute } from "@/components/ProtectedRoute";
 import { MatchScoreGauge, getMatchScoreTier } from "@/components/MatchScoreGauge";
+import { SkeletonCard } from "@/components/SkeletonLoader";
 import {
   IconBriefcase,
   IconBuilding,
@@ -49,6 +50,7 @@ export default function CandidateMatchResultsPage() {
 
   useEffect(() => {
     let active = true;
+    const abortController = new AbortController();
 
     if (useDevFixture) {
       const timer = setTimeout(() => {
@@ -65,6 +67,7 @@ export default function CandidateMatchResultsPage() {
       return () => {
         active = false;
         clearTimeout(timer);
+        abortController.abort();
       };
     }
 
@@ -79,15 +82,22 @@ export default function CandidateMatchResultsPage() {
         setErrorStatus(null);
         setErrorMessage(null);
         const queryParam = runId ? `?run_id=${encodeURIComponent(runId)}` : "";
-        const res = await api.get(`/applications/${applicationId}/match-results${queryParam}`);
+        const res = await api.get(`/applications/${applicationId}/match-results${queryParam}`, {
+          signal: abortController.signal,
+        });
         if (active) {
           setData(res.data);
         }
       } catch (err: unknown) {
-        if (!active) return;
-        const response = (err as { response?: { status?: number; data?: { detail?: string; error?: { message?: string } } } })?.response;
+        if (!active || abortController.signal.aborted) return;
+        const errObj = err as { name?: string; code?: string; response?: { status?: number; data?: { detail?: string; error?: { message?: string } } } };
+        if (errObj?.name === "CanceledError" || errObj?.name === "AbortError" || errObj?.code === "ERR_CANCELED") {
+          return;
+        }
+
+        const response = errObj?.response;
         const status = response?.status || 500;
-        const detail = response?.data?.detail || response?.data?.error?.message;
+        const detail = getApiErrorMessage(err, "Unable to load match results from server. Please try again later.");
 
         setErrorStatus(status);
         if (status === 404) {
@@ -95,21 +105,29 @@ export default function CandidateMatchResultsPage() {
         } else if (status === 403 || status === 401) {
           setErrorMessage(detail || "You do not have permission to view evaluation results for this application.");
         } else {
-          setErrorMessage(detail || "Unable to load match results from server. Please try again later.");
+          setErrorMessage(detail);
         }
       } finally {
-        if (active) {
+        if (active && !abortController.signal.aborted) {
           setLoading(false);
         }
       }
     };
 
-    loadData();
+    void loadData();
 
     return () => {
       active = false;
+      abortController.abort();
     };
   }, [applicationId, runId, useDevFixture, refreshKey]);
+
+  // Safe normalized arrays
+  const matchedSkillsList = useMemo(() => Array.isArray(data?.matched_skills) ? data.matched_skills : [], [data]);
+  const missingSkillsList = useMemo(() => Array.isArray(data?.missing_skills) ? data.missing_skills : [], [data]);
+  const transferableSkillsList = useMemo(() => Array.isArray(data?.transferable_skills) ? data.transferable_skills : [], [data]);
+  const skillEvidenceList = useMemo(() => Array.isArray(data?.skill_evidence) ? data.skill_evidence : [], [data]);
+  const recommendationsList = useMemo(() => Array.isArray(data?.recommendations) ? data.recommendations : [], [data]);
 
   // Derived state
   const isCompleted = data?.evaluation_status === "completed" && typeof data?.overall_match_score === "number";
@@ -123,38 +141,35 @@ export default function CandidateMatchResultsPage() {
   // Skill requirement & type lookup
   const skillRequirementMap = useMemo(() => {
     const map = new Map<string, { required: boolean | null; type: string }>();
-    if (data?.skill_evidence) {
-      for (const ev of data.skill_evidence) {
-        if (ev.requirement) {
-          map.set(ev.requirement.toLowerCase(), {
-            required:
-              typeof ev.required === "boolean"
-                ? ev.required
-                : ev.details === "required"
-                ? true
-                : ev.details === "preferred"
-                ? false
-                : null,
-            type: ev.type,
-          });
-        }
+    for (const ev of skillEvidenceList) {
+      if (ev?.requirement) {
+        map.set(ev.requirement.toLowerCase(), {
+          required:
+            typeof ev.required === "boolean"
+              ? ev.required
+              : ev.details === "required"
+              ? true
+              : ev.details === "preferred"
+              ? false
+              : null,
+          type: ev.type,
+        });
       }
     }
     return map;
-  }, [data]);
+  }, [skillEvidenceList]);
 
   // Skill calculations for presentation
-  const matchedCount = data?.matched_skills?.length || 0;
-  const transferableCount = data?.transferable_skills?.length || 0;
-  const missingCount = data?.missing_skills?.length || 0;
+  const matchedCount = matchedSkillsList.length;
+  const transferableCount = transferableSkillsList.length;
+  const missingCount = missingSkillsList.length;
   const totalDirectRequirements = matchedCount + missingCount;
   const totalSkillsEncountered = matchedCount + transferableCount + missingCount;
 
   // Filtered evidence list
-  const skillEvidence = data?.skill_evidence;
   const filteredEvidence = useMemo(() => {
-    if (!skillEvidence) return [];
-    return skillEvidence.filter((item: SkillEvidenceItem) => {
+    return skillEvidenceList.filter((item: SkillEvidenceItem) => {
+      if (!item) return false;
       // Type filter
       if (evidenceFilter !== "all" && item.type !== evidenceFilter) {
         return false;
@@ -162,14 +177,14 @@ export default function CandidateMatchResultsPage() {
       // Search filter
       if (evidenceSearch.trim()) {
         const query = evidenceSearch.toLowerCase();
-        const matchesReq = item.requirement.toLowerCase().includes(query);
-        const matchesClaim = item.claim.toLowerCase().includes(query);
+        const matchesReq = item.requirement ? item.requirement.toLowerCase().includes(query) : false;
+        const matchesClaim = item.claim ? item.claim.toLowerCase().includes(query) : false;
         const matchesSource = item.sourceText ? item.sourceText.toLowerCase().includes(query) : false;
         return matchesReq || matchesClaim || matchesSource;
       }
       return true;
     });
-  }, [skillEvidence, evidenceFilter, evidenceSearch]);
+  }, [skillEvidenceList, evidenceFilter, evidenceSearch]);
 
   // Strengths and Weaknesses derived directly from backend response data
   const { strengths, weaknesses } = useMemo(() => {
@@ -182,7 +197,7 @@ export default function CandidateMatchResultsPage() {
     if (matchedCount > 0) {
       str.push({
         title: `${matchedCount} Direct Skill Match${matchedCount > 1 ? "es" : ""}`,
-        detail: `Direct evidence matching role requirements: ${data.matched_skills.slice(0, 4).join(", ")}${matchedCount > 4 ? ` (+${matchedCount - 4} more)` : ""}.`,
+        detail: `Direct evidence matching role requirements: ${matchedSkillsList.slice(0, 4).join(", ")}${matchedCount > 4 ? ` (+${matchedCount - 4} more)` : ""}.`,
         badge: "Direct Evidence",
       });
     }
@@ -191,7 +206,7 @@ export default function CandidateMatchResultsPage() {
     if (transferableCount > 0) {
       str.push({
         title: `${transferableCount} Transferable Competenc${transferableCount > 1 ? "ies" : "y"}`,
-        detail: `Adjacent capabilities identified via ESCO taxonomy: ${data.transferable_skills.slice(0, 3).join(", ")}${transferableCount > 3 ? ` (+${transferableCount - 3} more)` : ""}.`,
+        detail: `Adjacent capabilities identified via ESCO taxonomy: ${transferableSkillsList.slice(0, 3).join(", ")}${transferableCount > 3 ? ` (+${transferableCount - 3} more)` : ""}.`,
         badge: "Transferable",
       });
     }
@@ -238,10 +253,10 @@ export default function CandidateMatchResultsPage() {
 
     // 5. Missing skills
     if (missingCount > 0) {
-      const missingRequired = data.missing_skills.filter(
+      const missingRequired = missingSkillsList.filter(
         (s) => skillRequirementMap.get(s.toLowerCase())?.required === true
       );
-      const missingPreferred = data.missing_skills.filter(
+      const missingPreferred = missingSkillsList.filter(
         (s) => skillRequirementMap.get(s.toLowerCase())?.required === false
       );
 
@@ -264,23 +279,23 @@ export default function CandidateMatchResultsPage() {
       if (missingRequired.length === 0 && missingPreferred.length === 0) {
         weak.push({
           title: `${missingCount} Skill Gap${missingCount > 1 ? "s" : ""} (Not Detected)`,
-          detail: `Requisition skills not detected in candidate evidence: ${data.missing_skills.slice(0, 4).join(", ")}${missingCount > 4 ? ` (+${missingCount - 4} more)` : ""}.`,
+          detail: `Requisition skills not detected in candidate evidence: ${missingSkillsList.slice(0, 4).join(", ")}${missingCount > 4 ? ` (+${missingCount - 4} more)` : ""}.`,
           badge: "Skill Gap",
         });
       }
     }
 
     // 6. Actionable recommendations from backend
-    if (data.recommendations && data.recommendations.length > 0) {
+    if (recommendationsList.length > 0) {
       weak.push({
         title: "Actionable Resume Enhancements",
-        detail: `Review ${data.recommendations.length} targeted recommendation${data.recommendations.length > 1 ? "s" : ""} to emphasize missing keywords or relevant coursework.`,
+        detail: `Review ${recommendationsList.length} targeted recommendation${recommendationsList.length > 1 ? "s" : ""} to emphasize missing keywords or relevant coursework.`,
         badge: "Growth Action",
       });
     }
 
     return { strengths: str, weaknesses: weak };
-  }, [data, matchedCount, transferableCount, missingCount, skillRequirementMap]);
+  }, [data, matchedCount, transferableCount, missingCount, matchedSkillsList, missingSkillsList, transferableSkillsList, recommendationsList, skillRequirementMap]);
 
   return (
     <ProtectedRoute allowedRoles={["candidate"]}>
@@ -337,18 +352,27 @@ export default function CandidateMatchResultsPage() {
           </div>
         </div>
 
-        {/* LOADING STATE */}
+        {/* SKELETON LOADING STATE */}
         {loading && (
-          <div
-            className={`p-16 text-center rounded-2xl border space-y-4 animate-pulse ${
-              isDark ? "bg-slate-900 border-slate-800 text-slate-400" : "bg-white border-slate-200 text-slate-600"
-            }`}
-          >
-            <div className="w-14 h-14 rounded-full border-4 border-emerald-500/20 border-t-emerald-500 animate-spin mx-auto" />
-            <h3 className="text-base font-semibold">Retrieving Application Match Analysis...</h3>
-            <p className="text-xs text-slate-400 max-w-sm mx-auto">
-              Fetching deterministic skill alignment and evidence evaluation from Resume AI Analyzer.
-            </p>
+          <div role="status" aria-busy="true" aria-label="Loading match results..." className="space-y-6">
+            <div className={`p-8 rounded-2xl border ${isDark ? "bg-slate-900/60 border-slate-800" : "bg-white border-slate-200"}`}>
+              <div className="flex flex-col md:flex-row items-center justify-between gap-6">
+                <div className="space-y-3 w-full md:w-3/5">
+                  <div className={`h-6 w-32 rounded-full ${isDark ? "bg-slate-800" : "bg-slate-200"} motion-safe:animate-pulse`} />
+                  <div className={`h-8 w-3/4 rounded-xl ${isDark ? "bg-slate-800" : "bg-slate-200"} motion-safe:animate-pulse`} />
+                  <div className={`h-4 w-1/2 rounded-md ${isDark ? "bg-slate-800/60" : "bg-slate-200/60"} motion-safe:animate-pulse`} />
+                </div>
+                <div className="w-32 h-32 rounded-full border-4 border-slate-700/40 motion-safe:animate-pulse flex items-center justify-center">
+                  <span className="text-xs text-slate-500 font-semibold">Evaluating...</span>
+                </div>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+              <SkeletonCard isDark={isDark} />
+              <SkeletonCard isDark={isDark} />
+              <SkeletonCard isDark={isDark} />
+            </div>
+            <span className="sr-only">Retrieving Application Match Analysis...</span>
           </div>
         )}
 
@@ -794,8 +818,8 @@ export default function CandidateMatchResultsPage() {
                     </p>
 
                     <div className="flex flex-wrap gap-1.5 pt-1">
-                      {data.matched_skills.length > 0 ? (
-                        data.matched_skills.map((skill) => {
+                      {matchedSkillsList.length > 0 ? (
+                        matchedSkillsList.map((skill) => {
                           const reqStatus = skillRequirementMap.get(skill.toLowerCase())?.required;
                           return (
                             <span
@@ -868,8 +892,8 @@ export default function CandidateMatchResultsPage() {
                     </p>
 
                     <div className="flex flex-wrap gap-1.5 pt-1">
-                      {data.transferable_skills.length > 0 ? (
-                        data.transferable_skills.map((skill) => (
+                      {transferableSkillsList.length > 0 ? (
+                        transferableSkillsList.map((skill) => (
                           <span
                             key={skill}
                             className={`px-2.5 py-1 rounded-lg text-xs font-medium border flex items-center gap-1.5 transition ${
@@ -925,8 +949,8 @@ export default function CandidateMatchResultsPage() {
                     </p>
 
                     <div className="flex flex-wrap gap-1.5 pt-1">
-                      {data.missing_skills.length > 0 ? (
-                        data.missing_skills.map((skill) => {
+                      {missingSkillsList.length > 0 ? (
+                        missingSkillsList.map((skill) => {
                           const reqStatus = skillRequirementMap.get(skill.toLowerCase())?.required;
                           const isReq = reqStatus === true;
                           const isPref = reqStatus === false;
@@ -1116,7 +1140,7 @@ export default function CandidateMatchResultsPage() {
             )}
 
             {/* RECOMMENDATIONS & IMPROVEMENT SUGGESTIONS */}
-            {data.recommendations && data.recommendations.length > 0 && (
+            {recommendationsList.length > 0 && (
               <div
                 className={`p-6 sm:p-7 rounded-2xl border space-y-4 ${
                   isDark
@@ -1141,12 +1165,12 @@ export default function CandidateMatchResultsPage() {
                   <span className={`text-xs font-mono font-bold px-2 py-0.5 rounded-md ${
                     isDark ? "bg-slate-800 text-emerald-400" : "bg-slate-100 text-emerald-700"
                   }`}>
-                    {data.recommendations.length} Action{data.recommendations.length > 1 ? "s" : ""}
+                    {recommendationsList.length} Action{recommendationsList.length > 1 ? "s" : ""}
                   </span>
                 </div>
 
                 <div className="grid grid-cols-1 gap-2.5 pt-1">
-                  {data.recommendations.map((rec, i) => (
+                  {recommendationsList.map((rec, i) => (
                     <div
                       key={i}
                       className={`text-xs p-3.5 rounded-xl border flex items-start gap-3 transition ${
@@ -1166,7 +1190,7 @@ export default function CandidateMatchResultsPage() {
             )}
 
             {/* VERBATIM DOCUMENT EVIDENCE ANCHORING WITH INTERACTIVE SEARCH & FILTER */}
-            {data.skill_evidence && data.skill_evidence.length > 0 && (
+            {skillEvidenceList.length > 0 && (
               <div
                 className={`p-6 sm:p-7 rounded-2xl border space-y-5 ${
                   isDark ? "bg-slate-900 border-slate-800" : "bg-white border-slate-200 shadow-xs"
@@ -1221,7 +1245,7 @@ export default function CandidateMatchResultsPage() {
                         : isDark ? "bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200" : "bg-slate-100 border-slate-200 text-slate-600 hover:text-slate-900"
                     }`}
                   >
-                    All Evidence ({data.skill_evidence.length})
+                    All Evidence ({skillEvidenceList.length})
                   </button>
 
                   <button
@@ -1233,7 +1257,7 @@ export default function CandidateMatchResultsPage() {
                         : isDark ? "bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200" : "bg-slate-100 border-slate-200 text-slate-600 hover:text-slate-900"
                     }`}
                   >
-                    Direct Matches ({data.skill_evidence.filter((i: SkillEvidenceItem) => i.type === "matched").length})
+                    Direct Matches ({skillEvidenceList.filter((i: SkillEvidenceItem) => i?.type === "matched").length})
                   </button>
 
                   <button
@@ -1245,7 +1269,7 @@ export default function CandidateMatchResultsPage() {
                         : isDark ? "bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200" : "bg-slate-100 border-slate-200 text-slate-600 hover:text-slate-900"
                     }`}
                   >
-                    Transferable ({data.skill_evidence.filter((i: SkillEvidenceItem) => i.type === "transferable").length})
+                    Transferable ({skillEvidenceList.filter((i: SkillEvidenceItem) => i?.type === "transferable").length})
                   </button>
 
                   <button
@@ -1257,7 +1281,7 @@ export default function CandidateMatchResultsPage() {
                         : isDark ? "bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200" : "bg-slate-100 border-slate-200 text-slate-600 hover:text-slate-900"
                     }`}
                   >
-                    Not Detected ({data.skill_evidence.filter((i: SkillEvidenceItem) => i.type === "not_detected").length})
+                    Not Detected ({skillEvidenceList.filter((i: SkillEvidenceItem) => i?.type === "not_detected").length})
                   </button>
                 </div>
 

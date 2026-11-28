@@ -18,34 +18,42 @@ export const ResumeStudioResults: React.FC<ResumeStudioResultsProps> = ({
   isDemoPreview,
   isDark = true,
 }) => {
-  const qualitySummary = getResumeQualitySummary(data.atsScore);
+  const qualitySummary = getResumeQualitySummary(data?.atsScore);
+  const skillsList = Array.isArray(data?.skills) ? data.skills : [];
+  const issuesList = Array.isArray(data?.issues) ? data.issues : [];
+  const strengthsList = Array.isArray(data?.strengths) ? data.strengths : [];
+  const experienceList = Array.isArray(data?.experience) ? data.experience : [];
+  const missingCriticalSectionsList = Array.isArray(data?.missingCriticalSections)
+    ? data.missingCriticalSections
+    : [];
 
   const dimensions = [
     {
       label: "Keyword & Skill Density",
-      value: data.skillsScore,
+      value: data?.skillsScore,
       barClass: "bg-emerald-500",
     },
     {
       label: "Formatting & Readability",
-      value: data.formattingScore,
+      value: data?.formattingScore,
       barClass: "bg-teal-500",
     },
     {
       label: "Action Verbs & Impact",
-      value: data.impactScore,
+      value: data?.impactScore,
       barClass: "bg-emerald-600",
     },
     {
       label: "Section Organization",
-      value: data.sectionScore,
+      value: data?.sectionScore,
       barClass: "bg-cyan-500",
     },
   ];
 
-  const detectedSectionEntries = data.detectedSections
-    ? Object.entries(data.detectedSections)
-    : [];
+  const detectedSectionEntries =
+    data?.detectedSections && typeof data.detectedSections === "object"
+      ? Object.entries(data.detectedSections)
+      : [];
 
   return (
     <div className="space-y-6">
@@ -181,7 +189,7 @@ export const ResumeStudioResults: React.FC<ResumeStudioResultsProps> = ({
           </div>
 
           {/* Strengths */}
-          {Array.isArray(data.strengths) && data.strengths.length > 0 && (
+          {strengthsList.length > 0 && (
             <div
               className={`pt-3 border-t ${
                 isDark ? "border-slate-800/60" : "border-slate-200"
@@ -189,7 +197,7 @@ export const ResumeStudioResults: React.FC<ResumeStudioResultsProps> = ({
             >
               <h3 className="text-xs font-semibold mb-2">Detected Strengths</h3>
               <ul className="space-y-1.5">
-                {data.strengths.map((str, idx) => (
+                {strengthsList.map((str, idx) => (
                   <li key={idx} className="flex items-start gap-2 text-xs">
                     <span className="text-emerald-500 shrink-0">✓</span>
                     <span className={isDark ? "text-slate-400" : "text-slate-600"}>
@@ -226,7 +234,7 @@ export const ResumeStudioResults: React.FC<ResumeStudioResultsProps> = ({
                   : "bg-emerald-50 text-emerald-800 border-emerald-200"
               }`}
             >
-              {data.skills.length} Skills Detected
+              {skillsList.length} Skills Detected
             </span>
           </div>
 
@@ -234,8 +242,8 @@ export const ResumeStudioResults: React.FC<ResumeStudioResultsProps> = ({
           <div>
             <h3 className="text-xs font-semibold mb-2.5">Extracted Skills</h3>
             <div className="flex flex-wrap gap-2">
-              {data.skills.length > 0 ? (
-                data.skills.map((skill, idx) => (
+              {skillsList.length > 0 ? (
+                skillsList.map((skill, idx) => (
                   <span
                     key={idx}
                     className={`px-3 py-1 text-xs font-medium rounded-lg border ${
@@ -285,9 +293,9 @@ export const ResumeStudioResults: React.FC<ResumeStudioResultsProps> = ({
                   </span>
                 ))}
               </div>
-              {data.missingCriticalSections && data.missingCriticalSections.length > 0 && (
+              {missingCriticalSectionsList.length > 0 && (
                 <p className="text-[11px] text-amber-500 mt-2">
-                  Missing critical sections: {data.missingCriticalSections.join(", ")}.
+                  Missing critical sections: {missingCriticalSectionsList.join(", ")}.
                 </p>
               )}
             </div>
@@ -298,9 +306,9 @@ export const ResumeStudioResults: React.FC<ResumeStudioResultsProps> = ({
             <h3 className="text-xs font-semibold mb-2.5">
               Experience &amp; Education Findings
             </h3>
-            {data.experience.length > 0 ? (
+            {experienceList.length > 0 ? (
               <div className="space-y-3">
-                {data.experience.map((exp, idx) => (
+                {experienceList.map((exp, idx) => (
                   <div
                     key={idx}
                     className={`p-4 rounded-xl border ${
@@ -331,7 +339,7 @@ export const ResumeStudioResults: React.FC<ResumeStudioResultsProps> = ({
                 <div className="flex flex-wrap gap-4">
                   <span>
                     Experience section:{" "}
-                    {data.detectedSections?.experience ? (
+                    {data?.detectedSections?.experience ? (
                       <strong className="text-emerald-500">Detected</strong>
                     ) : (
                       <strong className="text-amber-500">Not detected / Uncertain</strong>
@@ -339,7 +347,7 @@ export const ResumeStudioResults: React.FC<ResumeStudioResultsProps> = ({
                   </span>
                   <span>
                     Education section:{" "}
-                    {data.detectedSections?.education ? (
+                    {data?.detectedSections?.education ? (
                       <strong className="text-emerald-500">Detected</strong>
                     ) : (
                       <strong className="text-amber-500">Not detected / Uncertain</strong>
@@ -356,11 +364,11 @@ export const ResumeStudioResults: React.FC<ResumeStudioResultsProps> = ({
           {/* Weaknesses & Supported AI Recommendations */}
           <div>
             <h3 className="text-xs font-semibold mb-2.5">
-              Weaknesses &amp; Supported Recommendations ({data.issues?.length ?? 0})
+              Weaknesses &amp; Supported Recommendations ({issuesList.length})
             </h3>
-            {data.issues && data.issues.length > 0 ? (
+            {issuesList.length > 0 ? (
               <div className="space-y-2">
-                {data.issues.map((iss, idx) => (
+                {issuesList.map((iss, idx) => (
                   <div
                     key={idx}
                     className={`p-3 rounded-xl border text-xs ${
@@ -375,7 +383,7 @@ export const ResumeStudioResults: React.FC<ResumeStudioResultsProps> = ({
                   >
                     <p className="font-semibold">{iss.issue}</p>
                     <p className={`mt-0.5 text-[11px] ${isDark ? "text-slate-300" : "text-slate-700"}`}>
-                      Recommendation: {iss.recommendation}
+                      Recommendation: {iss.recommendation || "Review formatting and add supporting details."}
                     </p>
                   </div>
                 ))}

@@ -21,6 +21,7 @@ export const getAccessToken = () => accessToken;
 api.interceptors.request.use((config) => {
   const token = getAccessToken();
   if (token) {
+    config.headers = config.headers || {};
     config.headers.Authorization = `Bearer ${token}`;
   }
   return config;
@@ -42,6 +43,7 @@ api.interceptors.response.use(
 
     if (error.response?.status === 401 && !original._retry) {
       original._retry = true;
+      original.headers = original.headers || {};
 
       if (!refreshPromise) {
         refreshPromise = axios
@@ -147,8 +149,17 @@ export function getApiErrorMessage(error: unknown, fallbackMessage = "An unexpec
   }
 
   // 4. Client error message
-  if (axiosError instanceof Error && axiosError.message && !axiosError.message.includes("status code")) {
-    return axiosError.message;
+  const clientMsg =
+    axiosError instanceof Error
+      ? axiosError.message
+      : typeof (axiosError as { message?: string })?.message === "string"
+      ? (axiosError as { message: string }).message
+      : null;
+  if (clientMsg && !clientMsg.includes("status code")) {
+    if (clientMsg === "Network Error") {
+      return "Network connection error. Unable to connect to server.";
+    }
+    return clientMsg;
   }
 
   return fallbackMessage;

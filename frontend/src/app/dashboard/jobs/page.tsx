@@ -52,15 +52,16 @@ export default function JobsPage() {
   // Fetch live jobs from FastAPI backend and existing applications
   useEffect(() => {
     let isMounted = true;
+    const controller = new AbortController();
     const fetchJobsAndApplications = async () => {
       setLoading(true);
       try {
         const [jobsRes, appsRes] = await Promise.allSettled([
-          api.get("/jobs/public/open"),
-          api.get("/applications/me"),
+          api.get("/jobs/public/open", { signal: controller.signal }),
+          api.get("/applications/me", { signal: controller.signal }),
         ]);
 
-        if (isMounted) {
+        if (isMounted && !controller.signal.aborted) {
           if (jobsRes.status === "fulfilled" && Array.isArray(jobsRes.value.data)) {
             setJobs(jobsRes.value.data);
             setFetchError(null);
@@ -80,17 +81,21 @@ export default function JobsPage() {
           }
         }
       } catch (err) {
+        if (controller.signal.aborted) return;
         console.warn("Error fetching jobs or applications:", err);
         if (isMounted) {
           setFetchError("Unable to connect to the jobs directory.");
         }
       } finally {
-        if (isMounted) setLoading(false);
+        if (isMounted && !controller.signal.aborted) {
+          setLoading(false);
+        }
       }
     };
-    fetchJobsAndApplications();
+    void fetchJobsAndApplications();
     return () => {
       isMounted = false;
+      controller.abort();
     };
   }, []);
 
