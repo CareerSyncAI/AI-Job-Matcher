@@ -1,10 +1,11 @@
 """Isolated shadow-evaluation comparison for Workstream G.
 
-Compares four relevance signals under identical mandatory-evidence gating:
+Compares raw relevance signals and two variants with the same mandatory-evidence gate:
 1. Existing deterministic baseline (BaselineSemanticMatcher)
 2. Section-aware lexical baseline (sublinear TF cosine over all sections)
 3. MiniLM semantic relevance (SentenceEmbeddingMatcher raw cosine)
-4. Evidence-gated hybrid relevance (mandatory-evidence tier + 0.5*lexical + 0.5*MiniLM)
+4. Evidence-gated lexical relevance
+5. Evidence-gated hybrid relevance (mandatory-evidence tier + 0.5*lexical + 0.5*MiniLM)
 
 Includes an independent 8-case hard evaluation set (transferable skills, terminology
 variations, relevant experience, alternative descriptions, and negated mandatory skills).
@@ -177,13 +178,14 @@ INDEPENDENT_HARD_PAIRS = [
 
 def main() -> None:
     baseline = BaselineSemanticMatcher()
-    embedding = SentenceEmbeddingMatcher()
+    embedding = SentenceEmbeddingMatcher(fallback_enabled=False)
 
     groups = load_groups()
     challenge_results: dict[str, dict[str, int]] = {
         "baseline_raw": {"correct": 0, "ties": 0, "reversed": 0},
         "section_lexical": {"correct": 0, "ties": 0, "reversed": 0},
         "minilm_raw": {"correct": 0, "ties": 0, "reversed": 0},
+        "evidence_gated_lexical": {"correct": 0, "ties": 0, "reversed": 0},
         "evidence_gated_hybrid": {"correct": 0, "ties": 0, "reversed": 0},
     }
 
@@ -197,13 +199,14 @@ def main() -> None:
             e_out = embedding.match(prof, job)
             lex = section_aware_lexical_cosine(prof, job)
             mand = mandatory_support_ratio(prof, job)
-            b_raw = float(b_out.diagnostics.get("raw_cosine", b_out.similarity_index / 100.0))
-            e_raw = float(e_out.diagnostics.get("raw_cosine", e_out.similarity_index / 100.0))
+            b_raw = b_out.raw_similarity
+            e_raw = float(e_out.diagnostics["unclamped_raw_cosine"])
             hybrid = 0.5 * lex + 0.5 * e_raw
             scores[case["id"]] = {
                 "baseline_raw": (b_raw,),
                 "section_lexical": (lex,),
                 "minilm_raw": (e_raw,),
+                "evidence_gated_lexical": (mand, lex),
                 "evidence_gated_hybrid": (mand, hybrid),
             }
         for higher, lower, _ in group["qualification_order"]:
@@ -226,12 +229,13 @@ def main() -> None:
             e_out = embedding.match(prof, job)
             lex = section_aware_lexical_cosine(prof, job)
             mand = mandatory_support_ratio(prof, job)
-            b_raw = float(b_out.diagnostics.get("raw_cosine", b_out.similarity_index / 100.0))
-            e_raw = float(e_out.diagnostics.get("raw_cosine", e_out.similarity_index / 100.0))
+            b_raw = b_out.raw_similarity
+            e_raw = float(e_out.diagnostics["unclamped_raw_cosine"])
             pair_scores[side] = {
                 "baseline_raw": (b_raw,),
                 "section_lexical": (lex,),
                 "minilm_raw": (e_raw,),
+                "evidence_gated_lexical": (mand, lex),
                 "evidence_gated_hybrid": (mand, 0.5 * lex + 0.5 * e_raw),
             }
         for key in hard_results:

@@ -13,7 +13,11 @@ from collections import Counter
 from typing import Any
 
 from src.similarity.base import BaseSimilarityEngine, SemanticMatchOutput
-from src.similarity.evidence import evaluate_skill_evidence, unique_skill_items
+from src.similarity.evidence import (
+    evaluate_skill_evidence,
+    unique_profile_lines,
+    unique_skill_items,
+)
 
 
 class BaselineSemanticMatcher(BaseSimilarityEngine):
@@ -41,17 +45,16 @@ class BaselineSemanticMatcher(BaseSimilarityEngine):
         start_time = time.perf_counter()
 
         # 1. Build composite candidate text
-        cand_headline = candidate_profile.get("headline", "") or ""
         cand_skills = unique_skill_items(candidate_profile.get("skills", []) or [])
-        cand_summary = candidate_profile.get("experience_summary", "") or ""
-        candidate_corpus = f"{cand_headline} {' '.join(cand_skills)} {cand_summary}".lower()
+        candidate_corpus = " ".join([*unique_profile_lines(candidate_profile), *cand_skills]).lower()
 
         # 2. Build composite job text
         job_title = job_requisition.get("title", "") or ""
         job_req_skills = unique_skill_items(job_requisition.get("required_skills", []) or [])
         job_pref_skills = unique_skill_items(job_requisition.get("preferred_skills", []) or [])
         job_desc = job_requisition.get("description", "") or ""
-        job_corpus = f"{job_title} {' '.join(job_req_skills)} {' '.join(job_pref_skills)} {job_desc}".lower()
+        job_skills = unique_skill_items([*job_req_skills, *job_pref_skills])
+        job_corpus = " ".join(part for part in [job_title, *job_skills, job_desc] if part).lower()
 
         # 3. Compute Vector Cosine Similarity
         raw_cosine = self._compute_cosine_similarity(candidate_corpus, job_corpus)
@@ -59,10 +62,7 @@ class BaselineSemanticMatcher(BaseSimilarityEngine):
         # Bounded between 0.0 and 1.0 strictly for v1.1.0 backend validator contract
         raw_sim = max(0.0, min(1.0, raw_cosine))
 
-        # Calibrated scaling for UI presentation:
-        # In lexical text vectors, cosine >= 0.45 indicates strong domain alignment
-        calibrated_sim = min(1.0, raw_sim * 1.8)
-        similarity_index = round(min(100.0, max(0.0, calibrated_sim * 100)), 1)
+        similarity_index = round(raw_sim * 100, 1)
 
         # Determine alignment grade
         if similarity_index >= 80.0:
@@ -86,7 +86,7 @@ class BaselineSemanticMatcher(BaseSimilarityEngine):
             model_info={
                 "engine": self.engine_name,
                 "model_id": self.engine_name,
-                "model_revision": "1.0.0",
+                "model_revision": "1.1.0",
                 "vector_dimensions": self.vector_dimensions,
                 "device": "cpu",
                 "offline_compatible": True
@@ -141,25 +141,12 @@ class BaselineSemanticMatcher(BaseSimilarityEngine):
         if not tokens_a or not tokens_b:
             return 0.0
 
-        vec_a = Counter(tokens_a)
-        vec_b = Counter(tokens_b)
-
         # Sublinear TF: 1 + ln(tf)
-        all_terms = set(vec_a.keys()).union(set(vec_b.keys()))
-        dot_product = 0.0
-        norm_a = 0.0
-        norm_b = 0.0
-
-        for term in all_terms:
-            tf_a = 1.0 + math.log(vec_a[term]) if term in vec_a else 0.0
-            tf_b = 1.0 + math.log(vec_b[term]) if term in vec_b else 0.0
-            dot_product += tf_a * tf_b
-            norm_a += tf_a ** 2
-            norm_b += tf_b ** 2
-
-        if norm_a == 0.0 or norm_b == 0.0:
-            return 0.0
-
+        vec_a = {term: 1.0 + math.log(count) for term, count in Counter(tokens_a).items()}
+        vec_b = {term: 1.0 + math.log(count) for term, count in Counter(tokens_b).items()}
+        dot_product = math.fsum(vec_a[term] * vec_b[term] for term in vec_a.keys() & vec_b.keys())
+        norm_a = math.fsum(weight ** 2 for weight in vec_a.values())
+        norm_b = math.fsum(weight ** 2 for weight in vec_b.values())
         return dot_product / (math.sqrt(norm_a) * math.sqrt(norm_b))
 
     def _tokenize(self, text: str) -> list[str]:

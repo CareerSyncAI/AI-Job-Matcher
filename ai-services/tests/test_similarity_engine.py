@@ -85,6 +85,32 @@ def test_baseline_matcher_empty_input():
     assert res.status == "ok"
 
 
+def test_baseline_scores_sections_once_and_preserves_cosine_distinctions():
+    matcher = BaselineSemanticMatcher()
+    job = {"description": "Python APIs Kafka deployment"}
+    experience = "Python APIs Kafka deployment dashboards"
+    relevant = matcher.match({"sections": {"experience": experience}}, job)
+    less_relevant = matcher.match({"sections": {"experience": "Python APIs Kafka reports"}}, job)
+    copied = matcher.match({
+        "experience_summary": experience,
+        "sections": {"experience": experience.upper(), "projects": experience.replace(" ", "  ")},
+    }, job)
+
+    assert relevant.raw_similarity > less_relevant.raw_similarity > 1 / 1.8
+    assert relevant.similarity_index == round(relevant.raw_similarity * 100, 1)
+    assert relevant.similarity_index > less_relevant.similarity_index
+    assert copied.raw_similarity == relevant.raw_similarity
+
+
+def test_baseline_repeats_required_skill_in_preferred_without_inflating_cosine():
+    matcher = BaselineSemanticMatcher()
+    profile = {"skills": ["Python"]}
+    job = {"required_skills": ["Python", "FastAPI"], "preferred_skills": ["Docker"]}
+    distinct = matcher.match(profile, job)
+    duplicated = matcher.match(profile, {**job, "preferred_skills": [" Docker ", "PYTHON"]})
+    assert duplicated.raw_similarity == distinct.raw_similarity
+
+
 # =========================================================================
 # 2. Embedding Matcher & Bounded Chunking Tests
 # =========================================================================

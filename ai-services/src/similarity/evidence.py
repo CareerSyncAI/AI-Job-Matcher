@@ -58,18 +58,8 @@ def unique_skill_items(values: Iterable[str] | None) -> list[str]:
     return result
 
 
-class SkillEvidenceOutput(TypedDict):
-    matched_key_concepts: list[str]
-    missing_or_gap_concepts: list[str]
-    evidence_status: dict[str, list[str]]
-    evidence_breakdown: list[dict[str, Any]]
-
-
-def evaluate_skill_evidence(
-    candidate_profile: dict[str, Any], job_requisition: dict[str, Any]
-) -> SkillEvidenceOutput:
-    """Evaluate original profile text independently of semantic scoring or chunking."""
-    skills = unique_skill_items(candidate_profile.get("skills"))
+def unique_profile_lines(candidate_profile: dict[str, Any]) -> list[str]:
+    """Collect verbatim profile lines once across headline, summary and sections."""
     sections = candidate_profile.get("sections")
     fields = [candidate_profile.get("headline"), candidate_profile.get("experience_summary")]
     if isinstance(sections, dict):
@@ -85,9 +75,23 @@ def evaluate_skill_evidence(
             if key and key not in seen:
                 seen.add(key)
                 lines.append(line.strip())
+    return lines
 
+
+class SkillEvidenceOutput(TypedDict):
+    matched_key_concepts: list[str]
+    missing_or_gap_concepts: list[str]
+    evidence_status: dict[str, list[str]]
+    evidence_breakdown: list[dict[str, Any]]
+
+
+def evaluate_skill_evidence(
+    candidate_profile: dict[str, Any], job_requisition: dict[str, Any]
+) -> SkillEvidenceOutput:
+    """Evaluate original profile text independently of semantic scoring or chunking."""
+    skills = unique_skill_items(candidate_profile.get("skills"))
     # Keep claims in independent fields from becoming one classifier sentence.
-    source_text = "\n".join(lines)
+    source_text = "\n".join(unique_profile_lines(candidate_profile))
     has_substantive_text = len(" ".join([source_text, *skills]).strip()) >= 20
     evidence_status: dict[str, list[str]] = {
         "supported": [], "not_detected": [], "insufficient_information": [],
