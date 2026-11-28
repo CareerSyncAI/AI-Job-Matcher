@@ -558,6 +558,10 @@ RAW_TAXONOMY: list[SkillDefinition] = [
     SkillDefinition("Return on Investment", DOMAINS["MARKETING"], ("return on investment", "roi"), is_ambiguous=True, disambiguation_contexts=("return on investment", "marketing", "campaign", "advertising", "revenue")),
     SkillDefinition("Content Marketing", DOMAINS["MARKETING"], ("content marketing", "content strategy")),
     SkillDefinition("Social Media Marketing", DOMAINS["MARKETING"], ("social media marketing", "social media campaigns")),
+
+    # ── Security & Compliance ──
+    SkillDefinition("Data Loss Prevention", DOMAINS["SECURITY"], ("data loss prevention", "dlp")),
+    SkillDefinition("SIEM", DOMAINS["SECURITY"], ("siem", "security information and event management")),
 ]
 
 
@@ -584,7 +588,10 @@ _LEARNING_ONLY_RE = re.compile(
 _THIRD_PARTY_RE = re.compile(
     r"\b(?:collaborated\s+with|worked\s+(?:with|alongside)\s+(?:a|an|the)?\s*(?:team|engineers?|developers?)|"
     r"managed\s+(?:a\s+)?(?:team|engineers?|developers?)\s+(?:who|that)\s+used|"
-    r"mentored\s+by|reported\s+to|assisted\s+(?:a|an|the)\s+(?:team|developer|engineer))\b",
+    r"mentored\s+by|reported\s+to|assisted\s+(?:a|an|the)\s+(?:team|developer|engineer)|"
+    r"(?:engineers?|developers?|team|staff)\s+(?:at|from)\s+(?:another|a|an|the)\s+(?:vendor|company|organization|agency|partner|client)|"
+    r"(?:another|third[- ]party|external)\s+(?:vendor|contractor|partner)\b|"
+    r"by\s+(?:my|our|the|another)\s+(?:employer|team|company|client|manager|colleague|vendor))\b",
     re.IGNORECASE,
 )
 
@@ -628,8 +635,8 @@ class SkillTaxonomy:
         sorted_aliases = sorted(self.alias_to_canonical.keys(), key=lambda x: -len(x))
         for alias in sorted_aliases:
             escaped = re.escape(alias)
-            if alias in {"c", "r", "d"}:
-                pattern = re.compile(rf"(?<![a-zA-Z0-9_#+]){escaped}(?![a-zA-Z0-9_#+])", re.IGNORECASE)
+            if alias in {"c", "r", "d", "go"}:
+                pattern = re.compile(rf"(?<![a-zA-Z0-9_#+-]){escaped}(?![a-zA-Z0-9_#+-])", re.IGNORECASE)
             else:
                 pattern = re.compile(rf"(?<![a-zA-Z0-9_]){escaped}(?![a-zA-Z0-9_])", re.IGNORECASE)
             self._compiled_patterns[alias] = pattern

@@ -69,6 +69,20 @@ def test_taxonomy_evidence_negation_and_edge_cases():
     assert "C#" in punct_supported
     assert "C++" not in punct_supported
 
+    # 9. Go-live disambiguation, Golang, DLP, SIEM, and third-party vendor attribution
+    parity_res = taxonomy.extract_skill_evidence_from_text(
+        "Designed a go-live checklist (go / no-go). Configured DLP policies and investigated alerts "
+        "using a security information and event management tool. Engineers at another vendor built Docker images."
+    )
+    parity_supported = {s["canonical_name"] for s in parity_res["supported"]}
+    assert "Go" not in parity_supported
+    assert "Data Loss Prevention" in parity_supported
+    assert "SIEM" in parity_supported
+    assert "Docker" not in parity_supported
+
+    golang_res = taxonomy.extract_skill_evidence_from_text("Implemented Golang worker pools for data ingestion.")
+    assert "Go" in {s["canonical_name"] for s in golang_res["supported"]}
+
 
 def test_reproduced_fastapi_negation_defect_in_evaluation_and_ranking():
     job = Job(
