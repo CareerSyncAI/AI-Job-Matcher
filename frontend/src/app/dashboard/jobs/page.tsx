@@ -74,6 +74,11 @@ export default function JobsPage() {
   const [currentPage, setCurrentPage] = useState(1);
   const [hasNextPage, setHasNextPage] = useState(false);
 
+  const [activeTab, setActiveTab] = useState<"directory" | "recommended">("directory");
+  const [recommendedJobs, setRecommendedJobs] = useState<JobItem[]>([]);
+  const [recommendedLoading, setRecommendedLoading] = useState(false);
+  const [recommendedError, setRecommendedError] = useState<string | null>(null);
+
   const [appliedJobs, setAppliedJobs] = useState<Record<string, boolean>>({});
   const [activeResume, setActiveResume] = useState<ResumeRecord | null>(null);
   const [hasCheckedResume, setHasCheckedResume] = useState(false);
@@ -252,6 +257,78 @@ export default function JobsPage() {
     }
   };
 
+  // Fetch candidate recommendations when recommended tab is active
+  useEffect(() => {
+    if (activeTab !== "recommended") return;
+    let isMounted = true;
+    const controller = new AbortController();
+
+    const fetchRecommendations = async () => {
+      setRecommendedLoading(true);
+      setRecommendedError(null);
+      try {
+        const res = await api.get("/jobs/recommendations", {
+          params: { limit: 20 },
+          signal: controller.signal,
+        });
+
+        if (!isMounted || controller.signal.aborted) return;
+
+        if (Array.isArray(res.data)) {
+          setRecommendedJobs(res.data);
+        } else {
+          setRecommendedJobs([]);
+        }
+      } catch (err: unknown) {
+        if (controller.signal.aborted) return;
+        console.warn("Error fetching recommendations:", err);
+        if (isMounted) {
+          setRecommendedError(
+            getApiErrorMessage(
+              err,
+              "Unable to load recommendations. Make sure your active CV is processed in Resume Studio."
+            )
+          );
+        }
+      } finally {
+        if (isMounted && !controller.signal.aborted) {
+          setRecommendedLoading(false);
+        }
+      }
+    };
+
+    void fetchRecommendations();
+
+    return () => {
+      isMounted = false;
+      controller.abort();
+    };
+  }, [activeTab, activeResume]);
+
+  const handleRetryRecommendations = async () => {
+    setRecommendedLoading(true);
+    setRecommendedError(null);
+    try {
+      const res = await api.get("/jobs/recommendations", {
+        params: { limit: 20 },
+      });
+      if (Array.isArray(res.data)) {
+        setRecommendedJobs(res.data);
+      } else {
+        setRecommendedJobs([]);
+      }
+    } catch (err: unknown) {
+      setRecommendedError(
+        getApiErrorMessage(
+          err,
+          "Unable to load recommendations. Make sure your active CV is processed in Resume Studio."
+        )
+      );
+    } finally {
+      setRecommendedLoading(false);
+    }
+  };
+
   // Quick Filter Chips
   const filterChips = [
     { label: "All Roles", value: "all" },
@@ -413,6 +490,263 @@ export default function JobsPage() {
     setCurrentPage(1);
   };
 
+  const renderJobCard = (job: JobItem, isRecommendation = false, rankIndex?: number) => {
+    const isApplied = !!appliedJobs[job.id];
+    const isExpanded = expandedJobId === job.id;
+    const isClosed = job.status ? job.status.toLowerCase() !== "open" : false;
+
+    const requiredSkills = (job.skills || []).filter((s) => s.required);
+    const preferredSkills = (job.skills || []).filter((s) => !s.required);
+
+    return (
+      <div
+        key={job.id}
+        className={`p-6 rounded-2xl border transition-all duration-300 shadow-xs hover:shadow-md ${
+          isDark
+            ? "bg-slate-900 border-slate-800 hover:border-emerald-500/40 text-slate-100"
+            : "bg-white border-slate-200 hover:border-emerald-500/50 text-slate-900"
+        }`}
+      >
+        <div className="flex flex-col md:flex-row md:items-start justify-between gap-6">
+          {/* Job Details */}
+          <div className="space-y-3 flex-1">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h2 className="text-lg font-bold font-display leading-snug">
+                {job.title}
+              </h2>
+
+              {isRecommendation && (
+                <span className="px-2.5 py-0.5 text-xs font-semibold text-emerald-500 bg-emerald-500/10 border border-emerald-500/30 rounded-md flex items-center gap-1">
+                  <IconTarget size={12} />
+                  Recommendation #{rankIndex !== undefined ? rankIndex + 1 : 1}
+                </span>
+              )}
+
+              {/* Status badge */}
+              {isClosed ? (
+                <span className="px-2.5 py-0.5 text-xs font-semibold text-rose-500 bg-rose-500/10 border border-rose-500/20 rounded-md">
+                  Requisition Closed
+                </span>
+              ) : (
+                <span className="px-2.5 py-0.5 text-xs font-medium text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 rounded-md">
+                  Open Role
+                </span>
+              )}
+
+              <span className="px-2.5 py-0.5 text-xs font-medium text-teal-600 dark:text-teal-400 bg-teal-500/10 border border-teal-500/20 rounded-md">
+                {job.work_arrangement || "Full-time"}
+              </span>
+            </div>
+
+            {/* Metadata line with SVG icons */}
+            <div className={`flex flex-wrap items-center gap-4 text-xs ${isDark ? "text-slate-400" : "text-slate-500"}`}>
+              <span className="font-medium flex items-center gap-1.5">
+                <IconBuilding size={14} className="text-emerald-500" />
+                {job.department || "Engineering"}
+              </span>
+              <span className="flex items-center gap-1.5">
+                <IconMapPin size={14} />
+                {job.location || "Remote"}
+              </span>
+              <span className="flex items-center gap-1.5">
+                <IconBriefcase size={14} />
+                {job.experience_min_years != null && job.experience_min_years > 0
+                  ? `${job.experience_min_years}+ yrs exp`
+                  : "Any experience level"}
+              </span>
+              {job.education_required && job.education_required !== "Any" && (
+                <span className="flex items-center gap-1.5">
+                  <IconDocument size={14} />
+                  {job.education_required}
+                </span>
+              )}
+              {job.created_at && (
+                <span className="flex items-center gap-1.5">
+                  <IconDocument size={14} />
+                  {new Date(job.created_at).toLocaleDateString(undefined, {
+                    month: "short",
+                    day: "numeric",
+                  })}
+                </span>
+              )}
+            </div>
+
+            <p className={`text-xs max-w-3xl leading-relaxed ${isDark ? "text-slate-400" : "text-slate-600"}`}>
+              {job.description}
+            </p>
+
+            {/* Skill Badges */}
+            <div className="space-y-2 pt-1">
+              {requiredSkills.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 items-center">
+                  <span className={`text-xs font-semibold mr-1 ${isDark ? "text-emerald-400" : "text-emerald-600"}`}>
+                    Required:
+                  </span>
+                  {requiredSkills.map((s, idx) => (
+                    <button
+                      key={`req-${idx}`}
+                      type="button"
+                      onClick={() => {
+                        if (activeTab !== "directory") setActiveTab("directory");
+                        handleSkillClick(s.name);
+                      }}
+                      title={`Filter by ${s.name} (Required)`}
+                      className={`px-2.5 py-1 text-xs font-medium rounded-lg border transition cursor-pointer ${
+                        isDark
+                          ? "bg-emerald-950/40 text-emerald-300 border-emerald-800 hover:bg-emerald-900/60"
+                          : "bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100"
+                      }`}
+                    >
+                      {s.name} {s.min_years ? `(${s.min_years}y)` : ""}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {preferredSkills.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 items-center">
+                  <span className={`text-xs font-semibold mr-1 ${isDark ? "text-slate-400" : "text-slate-500"}`}>
+                    Preferred:
+                  </span>
+                  {preferredSkills.map((s, idx) => (
+                    <button
+                      key={`pref-${idx}`}
+                      type="button"
+                      onClick={() => {
+                        if (activeTab !== "directory") setActiveTab("directory");
+                        handleSkillClick(s.name);
+                      }}
+                      title={`Filter by ${s.name} (Preferred)`}
+                      className={`px-2.5 py-1 text-xs font-medium rounded-lg border transition cursor-pointer ${
+                        isDark
+                          ? "bg-slate-950 hover:bg-slate-800 text-slate-300 border-slate-800"
+                          : "bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200"
+                      }`}
+                    >
+                      {s.name} {s.min_years ? `(${s.min_years}y)` : ""}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Actions Column */}
+          <div className={`flex flex-col sm:flex-row md:flex-col items-stretch sm:items-center justify-center gap-2.5 shrink-0 border-t md:border-t-0 pt-4 md:pt-0 ${
+            isDark ? "border-slate-800" : "border-slate-100"
+          }`}>
+            <button
+              disabled={isApplied || isClosed || applyingJobId === job.id}
+              onClick={() => handleApply(job)}
+              className={`px-6 py-2.5 rounded-xl font-semibold text-xs transition-all shadow-md cursor-pointer ${
+                isApplied
+                  ? isDark
+                    ? "bg-slate-800 text-emerald-400 border border-emerald-500/30 cursor-default"
+                    : "bg-emerald-50 text-emerald-700 border border-emerald-200 cursor-default"
+                  : isClosed
+                  ? "bg-slate-800/60 text-slate-500 border border-slate-700/50 cursor-not-allowed"
+                  : applyingJobId === job.id
+                  ? "bg-emerald-700 text-white cursor-wait opacity-80"
+                  : "bg-[#059669] hover:bg-[#047857] text-white hover:shadow-lg hover:shadow-emerald-600/30 hover:-translate-y-0.5"
+              }`}
+            >
+              {isApplied
+                ? "✓ Application Sent"
+                : isClosed
+                ? "Requisition Closed"
+                : applyingJobId === job.id
+                ? "Submitting..."
+                : "Quick Apply"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setExpandedJobId(isExpanded ? null : job.id)}
+              className={`px-4 py-2 text-xs font-semibold rounded-xl border transition cursor-pointer ${
+                isDark
+                  ? "bg-slate-950 hover:bg-slate-800 text-slate-300 border-slate-800"
+                  : "bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200"
+              }`}
+            >
+              {isExpanded ? "Hide Details" : "Role Insights"}
+            </button>
+          </div>
+        </div>
+
+        {/* Expanded Insights Drawer */}
+        {isExpanded && (
+          <div className={`mt-5 pt-4 border-t space-y-4 text-xs animate-fadeIn ${
+            isDark ? "border-slate-800" : "border-slate-100"
+          }`}>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className={`p-4 rounded-xl border ${
+                isDark ? "bg-slate-950/70 border-slate-800" : "bg-slate-50 border-slate-200"
+              }`}>
+                <span className="text-xs text-emerald-600 dark:text-emerald-400 font-semibold block mb-1">
+                  Role Requirements Breakdown
+                </span>
+                <div className="space-y-1.5 text-xs text-slate-300">
+                  <p>
+                    <span className="font-semibold text-slate-400">Required Skills: </span>
+                    {requiredSkills.length > 0
+                      ? requiredSkills.map((s) => `${s.name}${s.min_years ? ` (${s.min_years}y)` : ""}`).join(", ")
+                      : "No mandatory skill filters specified."}
+                  </p>
+                  <p>
+                    <span className="font-semibold text-slate-400">Experience Minimum: </span>
+                    {job.experience_min_years != null && job.experience_min_years > 0
+                      ? `${job.experience_min_years} continuous years`
+                      : "Open to early career / transferable experience"}
+                  </p>
+                  <p>
+                    <span className="font-semibold text-slate-400">Education Standard: </span>
+                    {job.education_required || "Any educational background accepted"}
+                  </p>
+                </div>
+              </div>
+
+              <div className={`p-4 rounded-xl border ${
+                isDark ? "bg-slate-950/70 border-slate-800" : "bg-slate-50 border-slate-200"
+              }`}>
+                <span className="text-xs text-teal-600 dark:text-teal-400 font-semibold block mb-1">
+                  ATS Evaluation Weighting
+                </span>
+                {job.evaluation_weights ? (
+                  <div className="space-y-2 mt-2">
+                    <div className="grid grid-cols-4 gap-2 text-center text-xs font-mono">
+                      <div className="p-2 rounded-lg bg-slate-900 border border-slate-800">
+                        <span className="block text-slate-400 text-[10px]">Skills</span>
+                        <span className="font-bold text-emerald-400">{job.evaluation_weights.skills}%</span>
+                      </div>
+                      <div className="p-2 rounded-lg bg-slate-900 border border-slate-800">
+                        <span className="block text-slate-400 text-[10px]">Experience</span>
+                        <span className="font-bold text-teal-400">{job.evaluation_weights.experience}%</span>
+                      </div>
+                      <div className="p-2 rounded-lg bg-slate-900 border border-slate-800">
+                        <span className="block text-slate-400 text-[10px]">Education</span>
+                        <span className="font-bold text-blue-400">{job.evaluation_weights.education}%</span>
+                      </div>
+                      <div className="p-2 rounded-lg bg-slate-900 border border-slate-800">
+                        <span className="block text-slate-400 text-[10px]">Semantic</span>
+                        <span className="font-bold text-purple-400">{job.evaluation_weights.semantic}%</span>
+                      </div>
+                    </div>
+                    <p className="text-[11px] text-slate-400">
+                      Matches are scored objectively by evaluating your resume against these weighted dimensions.
+                    </p>
+                  </div>
+                ) : (
+                  <p className={`text-xs leading-relaxed ${isDark ? "text-slate-400" : "text-slate-600"}`}>
+                    Standard evaluation weighting applies (Skills 35%, Experience 35%, Education 15%, Semantic 15%).
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  };
+
   return (
     <div className="space-y-6 max-w-6xl mx-auto font-sans">
       {/* Header Banner */}
@@ -561,7 +895,156 @@ export default function JobsPage() {
         </div>
       )}
 
-      {/* Search Input & Multi-Filter Controls */}
+      {/* Navigation View Switcher */}
+      <div className="flex items-center gap-3">
+        <button
+          type="button"
+          onClick={() => setActiveTab("directory")}
+          className={`px-4 py-2.5 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-2 ${
+            activeTab === "directory"
+              ? "bg-[#059669] text-white shadow-sm"
+              : isDark
+              ? "bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-800"
+              : "bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200"
+          }`}
+        >
+          <IconSearch size={15} />
+          <span>Job Directory</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab("recommended")}
+          className={`px-4 py-2.5 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-2 ${
+            activeTab === "recommended"
+              ? "bg-[#059669] text-white shadow-sm"
+              : isDark
+              ? "bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-800"
+              : "bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200"
+          }`}
+        >
+          <IconTarget size={15} />
+          <span>Recommended For You</span>
+          {activeResume && (
+            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+          )}
+        </button>
+      </div>
+
+      {activeTab === "recommended" ? (
+        <div className="space-y-4 animate-fadeIn">
+          {/* Explanation Banner */}
+          <div
+            className={`p-5 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
+              isDark
+                ? "bg-slate-900 border-slate-800 text-slate-100"
+                : "bg-emerald-50/70 border-emerald-200 text-slate-900"
+            }`}
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center shrink-0 text-emerald-500">
+                <IconTarget size={18} />
+              </div>
+              <div className="space-y-0.5">
+                <h2 className="text-sm font-bold">
+                  Algorithmic Resume Match Recommendations
+                </h2>
+                <p className={`text-xs ${isDark ? "text-slate-400" : "text-slate-600"}`}>
+                  Ranked by backend matching evaluation against your active resume. Scores are based on available resume criteria and formal evaluation.
+                </p>
+              </div>
+            </div>
+            {activeResume && (
+              <span className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-500 shrink-0 self-start sm:self-center">
+                ✓ Active Resume Linked
+              </span>
+            )}
+          </div>
+
+          {/* Recommended Content */}
+          {recommendedLoading ? (
+            <div className="space-y-4">
+              {[1, 2, 3].map((skeleton) => (
+                <div
+                  key={skeleton}
+                  className="p-6 rounded-2xl bg-slate-900/60 border border-slate-800 relative overflow-hidden"
+                >
+                  <div className="animate-shimmer absolute inset-0 pointer-events-none" />
+                  <div className="flex items-start justify-between gap-4">
+                    <div className="space-y-3 flex-1">
+                      <div className="flex items-center gap-3">
+                        <div className="w-48 h-6 bg-slate-800 rounded-lg" />
+                        <div className="w-20 h-5 bg-slate-800 rounded-full" />
+                      </div>
+                      <div className="w-64 h-4 bg-slate-800/70 rounded-md" />
+                    </div>
+                    <div className="w-32 h-10 bg-slate-800 rounded-xl" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : recommendedError ? (
+            <div className="p-12 text-center text-rose-400 rounded-2xl bg-rose-500/10 border border-rose-500/20 space-y-3">
+              <div className="w-12 h-12 rounded-2xl bg-rose-500/20 border border-rose-500/30 flex items-center justify-center mx-auto text-rose-400">
+                <IconAlertTriangle size={22} />
+              </div>
+              <p className="text-base font-bold text-slate-200">Unable to Load Recommendations</p>
+              <p className="text-xs text-rose-300 max-w-sm mx-auto">{recommendedError}</p>
+              <button
+                type="button"
+                onClick={() => void handleRetryRecommendations()}
+                className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold rounded-xl border border-slate-700 transition cursor-pointer"
+              >
+                Retry Recommendations
+              </button>
+            </div>
+          ) : hasCheckedResume && (!activeResume || activeResume.processing_status !== "completed") ? (
+            <div className="p-12 text-center text-slate-400 rounded-2xl bg-slate-900/60 border border-slate-800 space-y-4">
+              <div className="w-12 h-12 rounded-2xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center mx-auto text-amber-400">
+                <IconAlertTriangle size={22} />
+              </div>
+              <div className="space-y-1">
+                <p className="text-base font-bold text-slate-200">No Processed Resume on File</p>
+                <p className="text-xs text-slate-400 max-w-md mx-auto">
+                  Personalized job recommendations are generated by analyzing your skills and experience against verified requisitions. Upload and analyze your CV in AI Resume Studio to activate recommendations.
+                </p>
+              </div>
+              <Link
+                href="/dashboard/resume"
+                className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#059669] hover:bg-[#047857] text-white text-xs font-semibold rounded-xl transition shadow-md"
+              >
+                <IconDocument size={14} />
+                Open AI Resume Studio →
+              </Link>
+            </div>
+          ) : recommendedJobs.length === 0 ? (
+            <div className="p-12 text-center text-slate-400 rounded-2xl bg-slate-900/60 border border-slate-800 space-y-4">
+              <div className="w-12 h-12 rounded-2xl bg-slate-800/80 border border-slate-700/60 flex items-center justify-center mx-auto text-slate-400">
+                <IconTarget size={22} />
+              </div>
+              <div className="space-y-1">
+                <p className="text-base font-bold text-slate-200">No Current Recommendations</p>
+                <p className="text-xs text-slate-400 max-w-md mx-auto">
+                  No active requisitions matched your current resume profile. Browse all available positions in the Job Directory or update your resume in Resume Studio.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveTab("directory")}
+                className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-emerald-400 text-xs font-semibold rounded-xl border border-slate-700 transition cursor-pointer"
+              >
+                Browse Job Directory →
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {recommendedJobs.map((job, idx) => renderJobCard(job, true, idx))}
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="space-y-6">
+          {/* Search Input & Multi-Filter Controls */}
       <div
         className={`p-5 rounded-2xl border space-y-4 shadow-sm ${
           isDark ? "bg-slate-900 border-slate-800" : "bg-white border-slate-200"
@@ -806,249 +1289,7 @@ export default function JobsPage() {
           </div>
         ) : (
           /* Paginated Job Cards */
-          paginatedJobs.map((job) => {
-            const isApplied = !!appliedJobs[job.id];
-            const isExpanded = expandedJobId === job.id;
-            const isClosed = job.status ? job.status.toLowerCase() !== "open" : false;
-
-            const requiredSkills = (job.skills || []).filter((s) => s.required);
-            const preferredSkills = (job.skills || []).filter((s) => !s.required);
-
-            return (
-              <div
-                key={job.id}
-                className={`p-6 rounded-2xl border transition-all duration-300 shadow-xs hover:shadow-md ${
-                  isDark
-                    ? "bg-slate-900 border-slate-800 hover:border-emerald-500/40 text-slate-100"
-                    : "bg-white border-slate-200 hover:border-emerald-500/50 text-slate-900"
-                }`}
-              >
-                <div className="flex flex-col md:flex-row md:items-start justify-between gap-6">
-                  {/* Job Details */}
-                  <div className="space-y-3 flex-1">
-                    <div className="flex flex-wrap items-center gap-2.5">
-                      <h2 className="text-lg font-bold font-display leading-snug">
-                        {job.title}
-                      </h2>
-
-                      {/* Status badge */}
-                      {isClosed ? (
-                        <span className="px-2.5 py-0.5 text-xs font-semibold text-rose-500 bg-rose-500/10 border border-rose-500/20 rounded-md">
-                          Requisition Closed
-                        </span>
-                      ) : (
-                        <span className="px-2.5 py-0.5 text-xs font-medium text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 rounded-md">
-                          Open Role
-                        </span>
-                      )}
-
-                      <span className="px-2.5 py-0.5 text-xs font-medium text-teal-600 dark:text-teal-400 bg-teal-500/10 border border-teal-500/20 rounded-md">
-                        {job.work_arrangement || "Full-time"}
-                      </span>
-                    </div>
-
-                    {/* Metadata line with SVG icons */}
-                    <div className={`flex flex-wrap items-center gap-4 text-xs ${isDark ? "text-slate-400" : "text-slate-500"}`}>
-                      <span className="font-medium flex items-center gap-1.5">
-                        <IconBuilding size={14} className="text-emerald-500" />
-                        {job.department || "Engineering"}
-                      </span>
-                      <span className="flex items-center gap-1.5">
-                        <IconMapPin size={14} />
-                        {job.location || "Remote"}
-                      </span>
-                      <span className="flex items-center gap-1.5">
-                        <IconBriefcase size={14} />
-                        {job.experience_min_years != null && job.experience_min_years > 0
-                          ? `${job.experience_min_years}+ yrs exp`
-                          : "Any experience level"}
-                      </span>
-                      {job.education_required && job.education_required !== "Any" && (
-                        <span className="flex items-center gap-1.5">
-                          <IconDocument size={14} />
-                          {job.education_required}
-                        </span>
-                      )}
-                      {job.created_at && (
-                        <span className="flex items-center gap-1.5">
-                          <IconDocument size={14} />
-                          {new Date(job.created_at).toLocaleDateString(undefined, {
-                            month: "short",
-                            day: "numeric",
-                          })}
-                        </span>
-                      )}
-                    </div>
-
-                    <p className={`text-xs max-w-3xl leading-relaxed ${isDark ? "text-slate-400" : "text-slate-600"}`}>
-                      {job.description}
-                    </p>
-
-                    {/* Skill Badges — Explicitly distinguished */}
-                    <div className="space-y-2 pt-1">
-                      {requiredSkills.length > 0 && (
-                        <div className="flex flex-wrap gap-1.5 items-center">
-                          <span className={`text-xs font-semibold mr-1 ${isDark ? "text-emerald-400" : "text-emerald-600"}`}>
-                            Required:
-                          </span>
-                          {requiredSkills.map((s, idx) => (
-                            <button
-                              key={`req-${idx}`}
-                              type="button"
-                              onClick={() => handleSkillClick(s.name)}
-                              title={`Filter by ${s.name} (Required)`}
-                              className={`px-2.5 py-1 text-xs font-medium rounded-lg border transition cursor-pointer ${
-                                isDark
-                                  ? "bg-emerald-950/40 text-emerald-300 border-emerald-800 hover:bg-emerald-900/60"
-                                  : "bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100"
-                              }`}
-                            >
-                              {s.name} {s.min_years ? `(${s.min_years}y)` : ""}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-
-                      {preferredSkills.length > 0 && (
-                        <div className="flex flex-wrap gap-1.5 items-center">
-                          <span className={`text-xs font-semibold mr-1 ${isDark ? "text-slate-400" : "text-slate-500"}`}>
-                            Preferred:
-                          </span>
-                          {preferredSkills.map((s, idx) => (
-                            <button
-                              key={`pref-${idx}`}
-                              type="button"
-                              onClick={() => handleSkillClick(s.name)}
-                              title={`Filter by ${s.name} (Preferred)`}
-                              className={`px-2.5 py-1 text-xs font-medium rounded-lg border transition cursor-pointer ${
-                                isDark
-                                  ? "bg-slate-950 hover:bg-slate-800 text-slate-300 border-slate-800"
-                                  : "bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200"
-                              }`}
-                            >
-                              {s.name} {s.min_years ? `(${s.min_years}y)` : ""}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Actions Column */}
-                  <div className={`flex flex-col sm:flex-row md:flex-col items-stretch sm:items-center justify-center gap-2.5 shrink-0 border-t md:border-t-0 pt-4 md:pt-0 ${
-                    isDark ? "border-slate-800" : "border-slate-100"
-                  }`}>
-                    <button
-                      disabled={isApplied || isClosed || applyingJobId === job.id}
-                      onClick={() => handleApply(job)}
-                      className={`px-6 py-2.5 rounded-xl font-semibold text-xs transition-all shadow-md cursor-pointer ${
-                        isApplied
-                          ? isDark
-                            ? "bg-slate-800 text-emerald-400 border border-emerald-500/30 cursor-default"
-                            : "bg-emerald-50 text-emerald-700 border border-emerald-200 cursor-default"
-                          : isClosed
-                          ? "bg-slate-800/60 text-slate-500 border border-slate-700/50 cursor-not-allowed"
-                          : applyingJobId === job.id
-                          ? "bg-emerald-700 text-white cursor-wait opacity-80"
-                          : "bg-[#059669] hover:bg-[#047857] text-white hover:shadow-lg hover:shadow-emerald-600/30 hover:-translate-y-0.5"
-                      }`}
-                    >
-                      {isApplied
-                        ? "✓ Application Sent"
-                        : isClosed
-                        ? "Requisition Closed"
-                        : applyingJobId === job.id
-                        ? "Submitting..."
-                        : "Quick Apply"}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setExpandedJobId(isExpanded ? null : job.id)}
-                      className={`px-4 py-2 text-xs font-semibold rounded-xl border transition cursor-pointer ${
-                        isDark
-                          ? "bg-slate-950 hover:bg-slate-800 text-slate-300 border-slate-800"
-                          : "bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200"
-                      }`}
-                    >
-                      {isExpanded ? "Hide Details" : "Role Insights"}
-                    </button>
-                  </div>
-                </div>
-
-                {/* Expanded Insights Drawer */}
-                {isExpanded && (
-                  <div className={`mt-5 pt-4 border-t space-y-4 text-xs animate-fadeIn ${
-                    isDark ? "border-slate-800" : "border-slate-100"
-                  }`}>
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                      <div className={`p-4 rounded-xl border ${
-                        isDark ? "bg-slate-950/70 border-slate-800" : "bg-slate-50 border-slate-200"
-                      }`}>
-                        <span className="text-xs text-emerald-600 dark:text-emerald-400 font-semibold block mb-1">
-                          Role Requirements Breakdown
-                        </span>
-                        <div className="space-y-1.5 text-xs text-slate-300">
-                          <p>
-                            <span className="font-semibold text-slate-400">Required Skills: </span>
-                            {requiredSkills.length > 0
-                              ? requiredSkills.map((s) => `${s.name}${s.min_years ? ` (${s.min_years}y)` : ""}`).join(", ")
-                              : "No mandatory skill filters specified."}
-                          </p>
-                          <p>
-                            <span className="font-semibold text-slate-400">Experience Minimum: </span>
-                            {job.experience_min_years != null && job.experience_min_years > 0
-                              ? `${job.experience_min_years} continuous years`
-                              : "Open to early career / transferable experience"}
-                          </p>
-                          <p>
-                            <span className="font-semibold text-slate-400">Education Standard: </span>
-                            {job.education_required || "Any educational background accepted"}
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className={`p-4 rounded-xl border ${
-                        isDark ? "bg-slate-950/70 border-slate-800" : "bg-slate-50 border-slate-200"
-                      }`}>
-                        <span className="text-xs text-teal-600 dark:text-teal-400 font-semibold block mb-1">
-                          ATS Evaluation Weighting
-                        </span>
-                        {job.evaluation_weights ? (
-                          <div className="space-y-2 mt-2">
-                            <div className="grid grid-cols-4 gap-2 text-center text-xs font-mono">
-                              <div className="p-2 rounded-lg bg-slate-900 border border-slate-800">
-                                <span className="block text-slate-400 text-[10px]">Skills</span>
-                                <span className="font-bold text-emerald-400">{job.evaluation_weights.skills}%</span>
-                              </div>
-                              <div className="p-2 rounded-lg bg-slate-900 border border-slate-800">
-                                <span className="block text-slate-400 text-[10px]">Experience</span>
-                                <span className="font-bold text-teal-400">{job.evaluation_weights.experience}%</span>
-                              </div>
-                              <div className="p-2 rounded-lg bg-slate-900 border border-slate-800">
-                                <span className="block text-slate-400 text-[10px]">Education</span>
-                                <span className="font-bold text-blue-400">{job.evaluation_weights.education}%</span>
-                              </div>
-                              <div className="p-2 rounded-lg bg-slate-900 border border-slate-800">
-                                <span className="block text-slate-400 text-[10px]">Semantic</span>
-                                <span className="font-bold text-purple-400">{job.evaluation_weights.semantic}%</span>
-                              </div>
-                            </div>
-                            <p className="text-[11px] text-slate-400">
-                              Matches are scored objectively by evaluating your resume against these weighted dimensions.
-                            </p>
-                          </div>
-                        ) : (
-                          <p className={`text-xs leading-relaxed ${isDark ? "text-slate-400" : "text-slate-600"}`}>
-                            Standard evaluation weighting applies (Skills 35%, Experience 35%, Education 15%, Semantic 15%).
-                          </p>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-            );
-          })
+          paginatedJobs.map((job) => renderJobCard(job, false))
         )}
       </div>
 
@@ -1123,6 +1364,8 @@ export default function JobsPage() {
               Next →
             </button>
           </div>
+        </div>
+      )}
         </div>
       )}
     </div>
