@@ -566,7 +566,19 @@ RAW_TAXONOMY: list[SkillDefinition] = [
 
 
 _CLAUSE_BOUNDARY_RE = re.compile(
-    r"(?:\r?\n|\.(?=\s|$)|[;!?]|,(?=\s)|\b(?:but|however|although|though|yet|whereas|except|then)\b)",
+    r"(?:\r?\n|\.(?=\s|$)|[;!?|]|,(?=\s)|\b(?:but|however|although|though|yet|whereas|except|then)\b)",
+    re.IGNORECASE,
+)
+
+_ACADEMIC_AP_RE = re.compile(
+    r"^\s*(?:physics|chem(?:istry)?|bio(?:logy)?|calc(?:ulus)?|courses?|classes?|exams?|tests?|demonstrations?|teachers?|students?)\b",
+    re.IGNORECASE,
+)
+
+_DEMONSTRATION_VERB_RE = re.compile(
+    r"\b(?:built|developed|implemented|used?|using|managed|led|operated|maintained|"
+    r"performed|delivered|administered|created|designed|architected|engineered|"
+    r"configured|spearheaded|analyzed|automated|handled|monitored|supported)\b",
     re.IGNORECASE,
 )
 
@@ -683,6 +695,20 @@ class SkillTaxonomy:
             return "third_party"
         if _QUOTED_REQUIREMENT_RE.search(clause):
             return "quoted_requirement"
+
+        # Check for keyword stuffing or bare keyword lists (e.g. pipe-delimited enumeration without verbs)
+        line_start = text.rfind("\n", 0, start)
+        line_start = 0 if line_start == -1 else line_start + 1
+        line_end = text.find("\n", end)
+        line_end = len(text) if line_end == -1 else line_end
+        line = text[line_start:line_end]
+
+        if "|" in line:
+            pipes = line.count("|")
+            demonstration = _DEMONSTRATION_VERB_RE.search(line)
+            if pipes >= 2 and not demonstration:
+                return "keyword_stuffing"
+
         return None
 
     def extract_skill_evidence_from_text(self, text: str) -> dict[str, list[dict[str, Any]]]:
@@ -702,13 +728,27 @@ class SkillTaxonomy:
             for match in pattern.finditer(text):
                 canon_name = self.alias_to_canonical[alias]
                 definition = self.canonical_map[canon_name.casefold()]
+                start, end = match.start(), match.end()
+
+                # Academic AP disambiguation (AP Physics, AP Chemistry, AP Courses, etc.)
+                if canon_name == "Accounts Payable" and match.group(0).casefold() == "ap":
+                    after_text = text[end:min(len(text), end + 30)]
+                    before_text = text[max(0, start - 30):start]
+                    if _ACADEMIC_AP_RE.search(after_text) or "advanced placement" in before_text.casefold():
+                        continue
 
                 # Contextual disambiguation check for short/ambiguous tokens
-                if definition.is_ambiguous:
+                if definition.is_ambiguous and len(alias) <= 3:
+                    # Clause-local disambiguation check
+                    window_start = max(0, start - 120)
+                    window_end = min(len(text), end + 120)
+                    local_text = text[window_start:window_end].casefold()
+                    if not self._passes_disambiguation(local_text, definition.disambiguation_contexts):
+                        continue
+                elif definition.is_ambiguous:
                     if not self._passes_disambiguation(lower_text, definition.disambiguation_contexts):
                         continue
 
-                start, end = match.start(), match.end()
                 snippet_start = max(0, start - 30)
                 snippet_end = min(len(text), end + 30)
                 snippet = text[snippet_start:snippet_end].replace("\n", " ").strip()
