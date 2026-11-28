@@ -451,3 +451,65 @@ def test_ingestion_in_progress_blocks_explicit_analysis_start(client, db_session
 
     resp = client.post(f"/api/v1/resumes/{resume.id}/analysis", headers=_auth_headers(owner))
     assert resp.status_code == 409
+
+
+def test_polling_recovers_expired_run_and_blocks_stale_worker(client, db_session):
+    from datetime import UTC, datetime, timedelta
+
+    owner, _, resume = _seed_candidate_with_resume(
+        db_session,
+        extracted_text=None,
+        storage_key=f"{uuid4().hex}.pdf",
+    )
+    expired_run = ResumeAnalysisRun(
+        resume_id=resume.id,
+        initiated_by_user_id=owner.id,
+        status=ResumeAnalysisStatus.RUNNING,
+        current_stage="extracting_text",
+        attempt_number=1,
+        lease_expires_at=datetime.now(UTC) - timedelta(seconds=30),
+    )
+    db_session.add(expired_run)
+    db_session.commit()
+
+    # Stale worker cannot advance stage or complete an expired run
+    assert resume_analysis_module._advance_running_stage(db_session, expired_run.id, "analyzing_ats") is False
+
+    # Polling latest or specific run recovers expired run to failed
+    poll = client.get(f"/api/v1/resumes/{resume.id}/analysis/{expired_run.id}", headers=_auth_headers(owner))
+    assert poll.status_code == 200
+    data = poll.json()
+    assert data["status"] == "failed"
+    assert data["failure_code"] == "worker_lease_expired"
+    assert data["failed_stage"] == "extracting_text"
+
+
+def test_soft_time_limit_propagates_to_worker_timeout(db_session, monkeypatch):
+    from celery.exceptions import SoftTimeLimitExceeded
+
+    from app.workers.tasks import analyze_resume_task
+
+    _, _, resume = _seed_candidate_with_resume(
+        db_session,
+        extracted_text="Experience\nPython\nSkills\nPython\nEducation\nBS",
+        storage_key=f"{uuid4().hex}.pdf",
+    )
+    run = ResumeAnalysisRun(
+        resume_id=resume.id,
+        status=ResumeAnalysisStatus.QUEUED,
+        current_stage="queued",
+        attempt_number=1,
+    )
+    db_session.add(run)
+    db_session.commit()
+
+    def raise_soft_timeout(_text):
+        raise SoftTimeLimitExceeded()
+
+    monkeypatch.setattr(resume_analysis_module.ats_analyzer, "analyze", raise_soft_timeout)
+    analyze_resume_task(str(run.id), db=db_session)
+
+    db_session.refresh(run)
+    assert run.status == ResumeAnalysisStatus.FAILED
+    assert run.failure_code == "worker_timeout"
+    assert run.failed_stage == "analyzing_ats"

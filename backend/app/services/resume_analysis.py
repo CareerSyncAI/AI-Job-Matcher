@@ -4,6 +4,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
+from celery.exceptions import SoftTimeLimitExceeded
 from fastapi import BackgroundTasks, HTTPException, status
 from sqlalchemy import and_, or_, update
 from sqlalchemy.exc import IntegrityError
@@ -33,7 +34,7 @@ STAGE_COMPLETED = "completed"
 STAGE_FAILED = "failed"
 
 QUEUED_LEASE_SECONDS = 300
-RUNNING_LEASE_SECONDS = 120
+RUNNING_LEASE_SECONDS = 60
 MAX_ANALYSIS_ATTEMPTS = 5
 
 ACTIVE_ANALYSIS_STATUSES = (
@@ -168,14 +169,22 @@ def mark_run_failed_atomic(
     return (result.rowcount or 0) == 1
 
 
+def _active_lease_filter(now: datetime):
+    return or_(
+        ResumeAnalysisRun.lease_expires_at.is_(None),
+        ResumeAnalysisRun.lease_expires_at > now,
+    )
+
+
 def _advance_running_stage(db: Session, run_id: UUID, stage: str) -> bool:
-    """Advance stage and renew lease only if the run is still owned in RUNNING state."""
+    """Advance stage and renew lease only if the run is still owned in RUNNING state with an unexpired lease."""
     now = datetime.now(UTC)
     result = db.execute(
         update(ResumeAnalysisRun)
         .where(
             ResumeAnalysisRun.id == run_id,
             ResumeAnalysisRun.status == ResumeAnalysisStatus.RUNNING,
+            _active_lease_filter(now),
         )
         .values(
             current_stage=stage,
@@ -323,13 +332,17 @@ def execute_analysis_run(run_id: UUID, db: Session | None = None) -> None:
                 return
 
             text = extracted.strip()
+            # Only persist extracted_text if this worker still owns an unexpired RUNNING lease
+            if not _advance_running_stage(db, run_id, STAGE_ANALYZING_ATS):
+                logger.warning("ResumeAnalysisRun %s lost lease/ownership before persisting extracted_text; aborting.", run_id)
+                return
             resume.extracted_text = extracted
             db.commit()
-
-        # Stage 2: analyzing_ats
-        if not _advance_running_stage(db, run_id, STAGE_ANALYZING_ATS):
-            logger.warning("ResumeAnalysisRun %s lost ownership before analyzing_ats; aborting.", run_id)
-            return
+        else:
+            # Stage 2: analyzing_ats
+            if not _advance_running_stage(db, run_id, STAGE_ANALYZING_ATS):
+                logger.warning("ResumeAnalysisRun %s lost ownership before analyzing_ats; aborting.", run_id)
+                return
 
         analysis_result = ats_analyzer.analyze(text)
         schema = build_ats_analysis_schema(analysis_result)
@@ -345,6 +358,7 @@ def execute_analysis_run(run_id: UUID, db: Session | None = None) -> None:
             .where(
                 ResumeAnalysisRun.id == run_id,
                 ResumeAnalysisRun.status == ResumeAnalysisStatus.RUNNING,
+                _active_lease_filter(completed_at),
             )
             .values(
                 result_payload=schema.model_dump(mode="json"),
@@ -362,7 +376,10 @@ def execute_analysis_run(run_id: UUID, db: Session | None = None) -> None:
         db.commit()
         db.expire_all()
         if (completed.rowcount or 0) != 1:
-            logger.warning("ResumeAnalysisRun %s lost ownership before completion commit; skipping.", run_id)
+            logger.warning("ResumeAnalysisRun %s lost ownership/lease before completion commit; skipping.", run_id)
+    except SoftTimeLimitExceeded:
+        db.rollback()
+        raise
     except Exception as exc:
         logger.exception("Unexpected failure executing ResumeAnalysisRun %s: %s", run_id, exc)
         db.rollback()
@@ -385,16 +402,21 @@ class ResumeAnalysisService:
                 ResumeAnalysisRun.resume_id == resume_id,
                 ResumeAnalysisRun.status.in_(ACTIVE_ANALYSIS_STATUSES),
             )
-            .order_by(ResumeAnalysisRun.created_at.desc())
+            .order_by(ResumeAnalysisRun.created_at.desc(), ResumeAnalysisRun.id.desc())
             .first()
         )
 
     @staticmethod
     def get_latest_status(db: Session, *, resume_id: UUID) -> ResumeAnalysisStatusResponse:
+        _recover_expired_runs(db, resume_id=resume_id)
         latest = (
             db.query(ResumeAnalysisRun)
             .filter(ResumeAnalysisRun.resume_id == resume_id)
-            .order_by(ResumeAnalysisRun.created_at.desc(), ResumeAnalysisRun.attempt_number.desc())
+            .order_by(
+                ResumeAnalysisRun.created_at.desc(),
+                ResumeAnalysisRun.attempt_number.desc(),
+                ResumeAnalysisRun.id.desc(),
+            )
             .first()
         )
         return _to_status_response(resume_id, latest)
@@ -406,6 +428,7 @@ class ResumeAnalysisService:
         resume_id: UUID,
         run_id: UUID,
     ) -> ResumeAnalysisStatusResponse:
+        _recover_expired_runs(db, resume_id=resume_id)
         run = (
             db.query(ResumeAnalysisRun)
             .filter(ResumeAnalysisRun.id == run_id, ResumeAnalysisRun.resume_id == resume_id)
@@ -509,7 +532,7 @@ class ResumeAnalysisService:
         if already_retried is not None:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail="This failed analysis run has already been retried.",
+                detail=f"This failed analysis run has already been retried (retry_run_id: {already_retried[0]}).",
             )
 
         if previous.attempt_number >= MAX_ANALYSIS_ATTEMPTS:
@@ -540,6 +563,16 @@ class ResumeAnalysisService:
             db.commit()
         except IntegrityError:
             db.rollback()
+            existing_retry = (
+                db.query(ResumeAnalysisRun.id)
+                .filter(ResumeAnalysisRun.retry_of_run_id == previous.id)
+                .first()
+            )
+            if existing_retry is not None:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"This failed analysis run has already been retried (retry_run_id: {existing_retry[0]}).",
+                ) from None
             ResumeAnalysisService._raise_active_conflict(db, resume_id=resume.id)
         db.refresh(run)
         return run

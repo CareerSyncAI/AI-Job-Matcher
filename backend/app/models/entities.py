@@ -189,6 +189,13 @@ class ResumeAnalysisRun(TimestampMixin, Base):
             postgresql_where=text("status IN ('queued', 'running')"),
             sqlite_where=text("status IN ('queued', 'running')"),
         ),
+        Index(
+            "uq_resume_analysis_runs_retry_of_run_id",
+            "retry_of_run_id",
+            unique=True,
+            postgresql_where=text("retry_of_run_id IS NOT NULL"),
+            sqlite_where=text("retry_of_run_id IS NOT NULL"),
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)

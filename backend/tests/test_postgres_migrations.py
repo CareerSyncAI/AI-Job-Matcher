@@ -84,6 +84,7 @@ def test_postgres_alembic_schema_verification(pg_engine):
 
     analysis_indexes = {idx["name"] for idx in inspector.get_indexes("resume_analysis_runs")}
     assert "uq_resume_analysis_runs_one_active" in analysis_indexes
+    assert "uq_resume_analysis_runs_retry_of_run_id" in analysis_indexes
 
     analysis_cols = {col["name"] for col in inspector.get_columns("resume_analysis_runs")}
     assert {"failed_stage", "lease_expires_at"}.issubset(analysis_cols)
@@ -306,7 +307,7 @@ def test_postgres_upgrade_from_0002_preserves_data_and_fks(pg_engine):
 
         version = conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
         assert len(version) <= 32
-        assert version == "0005_harden_analysis_runs"
+        assert version == "0006_retry_uniqueness"
 
     inspector = inspect(pg_engine)
     history_fks = {fk["referred_table"] for fk in inspector.get_foreign_keys("application_status_history")}
@@ -317,6 +318,8 @@ def test_postgres_upgrade_from_0002_preserves_data_and_fks(pg_engine):
 
     analysis_indexes = {idx["name"] for idx in inspector.get_indexes("resume_analysis_runs")}
     assert "uq_resume_analysis_runs_one_active" in analysis_indexes
+    assert "uq_resume_analysis_runs_retry_of_run_id" in analysis_indexes
+    assert "uq_resume_analysis_runs_retry_of_run_id" in analysis_indexes
 
 
 def test_postgres_single_active_analysis_run_and_atomic_claim(pg_engine):
