@@ -34,6 +34,15 @@ from src.similarity.evidence import evaluate_skill_evidence, unique_skill_items
 logger = logging.getLogger("careersync.similarity.embedding")
 
 
+def _valid_embedding_matrix(value: Any, row_count: int) -> np.ndarray:
+    matrix = np.asarray(value)
+    if matrix.ndim != 2 or matrix.shape[0] != row_count or matrix.shape[1] == 0:
+        raise ValueError("Encoder returned an empty or incorrectly shaped embedding matrix.")
+    if not np.isfinite(matrix).all() or not np.any(matrix, axis=1).all():
+        raise ValueError("Encoder returned a non-finite or zero embedding vector.")
+    return matrix
+
+
 class _BoundedJobEmbeddingCache:
     """Thread-safe LRU for job text vectors only; candidate text is never passed here."""
 
@@ -278,6 +287,7 @@ class SentenceEmbeddingMatcher(BaseSimilarityEngine):
                     normalize_embeddings=True,
                     show_progress_bar=False
                 )
+                cand_embeddings = _valid_embedding_matrix(cand_embeddings, len(cand_chunks))
                 job_embeddings = self._encode_job_chunks(model, job_chunks)
 
                 # 3. Compute cosine similarity between normalized embeddings
@@ -343,7 +353,7 @@ class SentenceEmbeddingMatcher(BaseSimilarityEngine):
                     "raw_cosine_clamped": round(raw_sim, 4),
                     "raw_similarity_definition": "Clamped cosine similarity [0.0, 1.0] for v1.1.0 contract compatibility.",
                     "unclamped_cosine_definition": "Unbounded mathematical cosine similarity in [-1.0, 1.0]. Negative values indicate opposing vectors.",
-                    "similarity_index_definition": "Calibrated 0-100 alignment index for recruiter UI presentation; not a hiring probability.",
+                    "similarity_index_definition": "0-100 clamped cosine alignment index for diagnostics; not a hiring probability.",
                     "candidate_tokens_total": cand_tokens,
                     "job_tokens_total": job_tokens,
                     "candidate_chunks_identified": cand_meta["total_identified"],
@@ -400,6 +410,7 @@ class SentenceEmbeddingMatcher(BaseSimilarityEngine):
                     normalize_embeddings=True,
                     show_progress_bar=False,
                 )
+                encoded = _valid_embedding_matrix(encoded, len(missing_keys))
                 encoded_by_key = {}
                 for key, vector in zip(missing_keys, encoded, strict=True):
                     self._job_embedding_cache.put(key, vector)

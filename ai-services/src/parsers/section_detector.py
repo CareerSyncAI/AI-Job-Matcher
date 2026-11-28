@@ -58,17 +58,6 @@ def resolve_section_heading(line: str) -> str | None:
     return SECTION_LOOKUP.get(_normalize_heading(line))
 
 
-_ALIAS_REGEXES = sorted(
-    (re.escape(alias).replace(r"\ ", r"[\s._-]+") for aliases in SECTION_ALIASES.values() for alias in aliases),
-    key=len,
-    reverse=True,
-)
-UNIVERSAL_HEADER_REGEX = re.compile(
-    r"^[ \t]*([#•*–—-]?[ \t]*(?:" + "|".join(_ALIAS_REGEXES) + r")[ \t]*(?:[:：|])?)[ \t]*$",
-    re.IGNORECASE | re.MULTILINE,
-)
-
-
 class SectionDetector:
     """Segments arbitrary resume text streams into semantic sections."""
 
@@ -86,35 +75,28 @@ class SectionDetector:
             "certifications": [],
         }
 
-        # Step 1: Find all section markers across the full text
-        matches = list(UNIVERSAL_HEADER_REGEX.finditer(text))
-
-        if not matches:
-            # Fallback: All text in summary if no headers detected
+        active_section = "contact"
+        content: list[str] = []
+        found_heading = False
+        for line in text.splitlines():
+            heading, separator, inline_content = line.partition(":")
+            if not separator:
+                heading, separator, inline_content = line.partition("：")
+            section = resolve_section_heading(heading)
+            if section is None:
+                content.append(line)
+                continue
+            found_heading = True
+            sections[active_section].append("\n".join(content).strip())
+            active_section = section
+            content = [inline_content.strip()] if separator and inline_content.strip() else []
+        if not found_heading:
             return {"summary": text.strip()}
-
-        # Content before the first standalone section heading is contact/header.
-        first_match = matches[0]
-        lead_content = text[:first_match.start()].strip()
-        if lead_content:
-            sections["contact"].append(lead_content)
-
-        # Slice between consecutive matches
-        for i in range(len(matches)):
-            curr_match = matches[i]
-            header_raw = curr_match.group(1).strip(" \t\r\n:：|#•*–—-")
-            sec_key = resolve_section_heading(header_raw) or "summary"
-
-            chunk_start = curr_match.end()
-            chunk_end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
-            sec_text = text[chunk_start:chunk_end].strip()
-
-            if sec_text and sec_key in sections:
-                sections[sec_key].append(sec_text)
+        sections[active_section].append("\n".join(content).strip())
 
         # Merge and return non-empty sections
         return {
-            sec: "\n\n".join(chunks).strip()
+            sec: "\n\n".join(chunk for chunk in chunks if chunk)
             for sec, chunks in sections.items()
-            if chunks and "\n\n".join(chunks).strip()
+            if any(chunks)
         }

@@ -13,6 +13,8 @@ from typing import Any
 
 try:
     import docx
+    from docx.text.paragraph import Paragraph
+
     HAS_DOCX = True
 except ImportError:
     docx = None  # pyright: ignore[reportConstantRedefinition]
@@ -138,16 +140,14 @@ class DOCXParser:
         text_blocks: list[str] = []
         warnings: list[str] = []
 
-        # 1. Extract paragraphs
-        for p in doc.paragraphs:
-            content = p.text.strip()
-            if content:
-                text_blocks.append(content)
-
-        # 2. Extract tables (resumes frequently format experience/skills in tables)
-        for table in doc.tables:
-            for row in table.rows:
-                row_cells = [cell.text.strip() for cell in row.cells if cell.text.strip()]
+        # Preserve table placement between headings and paragraphs.
+        for block in doc.iter_inner_content():
+            if isinstance(block, Paragraph):
+                if content := block.text.strip():
+                    text_blocks.append(content)
+                continue
+            for row in block.rows:
+                row_cells = [content for cell in row.cells if (content := cell.text.strip())]
                 if row_cells:
                     # Deduplicate repeated cell texts caused by merged cells
                     unique_cells = []

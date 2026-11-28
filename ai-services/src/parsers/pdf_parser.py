@@ -55,6 +55,7 @@ class PDFParser:
         warnings: list[str] = []
         extracted_pages: list[str] = []
         has_images = False
+        engine_used = self.engine
 
         if HAS_PDFPLUMBER and pdfplumber is not None:
             try:
@@ -88,6 +89,7 @@ class PDFParser:
                 raise ValueError("Neither pdfplumber nor pypdf is installed to extract PDF text.")
             try:
                 stream.seek(0)
+                engine_used = "pypdf"
                 reader = pypdf.PdfReader(stream)
                 page_count = len(reader.pages)
                 if page_count > self.max_pages:
@@ -108,12 +110,14 @@ class PDFParser:
 
         is_scanned = bool(len(extracted_pages) > 0 and has_images and not normalized_text.strip())
         if is_scanned:
-            warnings.append("Document appears to be a scanned image-only PDF with no text layer.")
+            warnings.append("This scanned PDF has no extractable text. Upload a searchable PDF or DOCX, or apply OCR before upload.")
+        elif not normalized_text:
+            warnings.append("The PDF has no extractable text. Upload a PDF with selectable text or a DOCX.")
 
         return {
             "text": normalized_text,
             "page_count": len(extracted_pages),
-            "engine_used": self.engine,
+            "engine_used": engine_used,
             "warnings": warnings,
             "char_count": len(normalized_text),
             "is_scanned": is_scanned,
