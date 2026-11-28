@@ -241,6 +241,15 @@ class AIServiceDiagnosticMatcher(BaseSemanticMatcher):
             }
             return self._with_diagnostics(baseline, diagnostics)
 
+        if not self.base_url or not self.api_key:
+            diagnostics["ai_service"] = {
+                "requested_method": "embedding",
+                "status": "disabled",
+                "reason": "unconfigured",
+                "used_for_ranking": False,
+            }
+            return self._with_diagnostics(baseline, diagnostics)
+
         payload = {
             "candidate_profile": {
                 "headline": "",

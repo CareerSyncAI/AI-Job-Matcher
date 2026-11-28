@@ -50,6 +50,7 @@ TERMINAL_ANALYSIS_STATUSES = (
 SANITIZED_FAILURE_DETAILS: dict[str, str] = {
     "resume_not_found": "Associated resume record no longer exists.",
     "file_missing": "Resume file could not be found in storage.",
+    "file_corrupted": "The uploaded resume file is corrupted or could not be read. Please upload a fresh copy.",
     "storage_path_invalid": "Resume file reference failed storage containment validation.",
     "scanned_document": "The uploaded document appears to be a scanned image without selectable text.",
     "document_security_rejected": "The document failed security validation and could not be processed.",
@@ -420,6 +421,45 @@ class ResumeAnalysisService:
             .first()
         )
         return _to_status_response(resume_id, latest)
+
+    @staticmethod
+    def recover_all_expired_runs(db: Session) -> int:
+        """Mark stranded active runs whose lease has expired across all resumes as failed."""
+        now = datetime.now(UTC)
+        legacy_cutoff = now - timedelta(seconds=QUEUED_LEASE_SECONDS)
+        expired_filter = or_(
+            and_(
+                ResumeAnalysisRun.lease_expires_at.is_not(None),
+                ResumeAnalysisRun.lease_expires_at <= now,
+            ),
+            and_(
+                ResumeAnalysisRun.lease_expires_at.is_(None),
+                ResumeAnalysisRun.updated_at <= legacy_cutoff,
+            ),
+        )
+        result = db.execute(
+            update(ResumeAnalysisRun)
+            .where(
+                ResumeAnalysisRun.status.in_(ACTIVE_ANALYSIS_STATUSES),
+                expired_filter,
+            )
+            .values(
+                status=ResumeAnalysisStatus.FAILED,
+                failed_stage=ResumeAnalysisRun.current_stage,
+                current_stage=STAGE_FAILED,
+                failure_code="worker_lease_expired",
+                failure_detail=get_sanitized_failure_detail("worker_lease_expired"),
+                lease_expires_at=None,
+                failed_at=now,
+                updated_at=now,
+            )
+            .execution_options(synchronize_session=False)
+        )
+        if result.rowcount:
+            db.commit()
+            db.expire_all()
+            logger.warning("Recovered %s globally expired analysis run(s).", result.rowcount)
+        return int(result.rowcount or 0)
 
     @staticmethod
     def get_run_status(

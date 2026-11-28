@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException, UploadFile, status
+from sqlalchemy import update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -88,6 +90,29 @@ class ResumeService:
     @staticmethod
     async def ingest_for_job(db: Session, *, job_id, upload: UploadFile) -> Resume:
         return await ResumeService.ingest(db, job_id=job_id, upload=upload)
+
+    @staticmethod
+    def recover_stale_processing(db: Session, timeout_seconds: int = 300) -> int:
+        """Recovers any abandoned resumes stuck in PROCESSING state beyond timeout_seconds."""
+        now = datetime.now(UTC)
+        cutoff = now - timedelta(seconds=timeout_seconds)
+        result = db.execute(
+            update(Resume)
+            .where(
+                Resume.processing_status == ProcessingStatus.PROCESSING,
+                Resume.updated_at < cutoff,
+            )
+            .values(
+                processing_status=ProcessingStatus.NEEDS_ATTENTION,
+                needs_attention_reason=AttentionReason.ANALYSIS_FAILED,
+                updated_at=now,
+            )
+            .execution_options(synchronize_session=False)
+        )
+        if (result.rowcount or 0) > 0:
+            db.commit()
+            db.expire_all()
+        return int(result.rowcount or 0)
 
     @staticmethod
     def delete_storage_key(storage_key: str, db: Session | None = None) -> bool:

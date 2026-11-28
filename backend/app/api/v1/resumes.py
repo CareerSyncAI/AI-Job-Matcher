@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import re
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID
 
@@ -14,6 +15,7 @@ from fastapi import (
     UploadFile,
     status,
 )
+from sqlalchemy import and_, or_, update
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_recruiter_profile
@@ -328,21 +330,41 @@ def _process_resume_inline(resume_id: UUID, job_id: UUID) -> None:
     settings = get_settings()
     db = SessionLocal()
     try:
+        now = datetime.now(UTC)
+        stale_threshold = now - timedelta(seconds=max(settings.resume_extraction_timeout_seconds * 2, 120))
+        claim = db.execute(
+            update(Resume)
+            .where(
+                Resume.id == resume_id,
+                or_(
+                    Resume.processing_status.in_([ProcessingStatus.QUEUED, ProcessingStatus.UPLOADING]),
+                    and_(
+                        Resume.processing_status == ProcessingStatus.PROCESSING,
+                        Resume.updated_at < stale_threshold,
+                    ),
+                ),
+            )
+            .values(
+                processing_status=ProcessingStatus.PROCESSING,
+                updated_at=now,
+            )
+            .execution_options(synchronize_session=False)
+        )
+        db.commit()
+        if (claim.rowcount or 0) != 1:
+            existing = db.get(Resume, resume_id)
+            if existing:
+                logger.info(
+                    "Resume %s not available for inline processing claim (status: %s); skipping duplicate execution.",
+                    resume_id,
+                    existing.processing_status,
+                )
+            return
+
         resume = db.get(Resume, resume_id)
         if not resume:
-            logger.error("Resume %s not found for inline processing", resume_id)
+            logger.error("Resume %s not found for inline processing after claim", resume_id)
             return
-
-        if resume.processing_status == ProcessingStatus.NEEDS_ATTENTION:
-            logger.warning(
-                "Resume %s is already marked %s; aborting inline processing.",
-                resume_id,
-                resume.processing_status,
-            )
-            return
-
-        resume.processing_status = ProcessingStatus.PROCESSING
-        db.commit()
 
         from app.services.storage import StoragePathError, resolve_safe_storage_path
 
@@ -462,8 +484,16 @@ def _process_resume_inline(resume_id: UUID, job_id: UUID) -> None:
             resume.needs_attention_reason = None
         except Exception as eval_exc:
             logger.error("Evaluation failed for application %s: %s", application.id, eval_exc)
-            resume.processing_status = ProcessingStatus.NEEDS_ATTENTION
-            resume.needs_attention_reason = AttentionReason.ANALYSIS_FAILED
+            db.rollback()
+            try:
+                res_rec = db.get(Resume, resume_id)
+                if res_rec and res_rec.processing_status != ProcessingStatus.NEEDS_ATTENTION:
+                    res_rec.processing_status = ProcessingStatus.NEEDS_ATTENTION
+                    res_rec.needs_attention_reason = AttentionReason.ANALYSIS_FAILED
+                    db.commit()
+            except Exception:
+                db.rollback()
+            return
 
         db.commit()
     except Exception as exc:
@@ -538,6 +568,19 @@ def get_resume(
 
     verify_resume_access(resume, current_user, db)
 
+    # Auto-recover if stranded in PROCESSING state beyond timeout lease
+    if resume.processing_status == ProcessingStatus.PROCESSING:
+        settings = get_settings()
+        timeout = max(settings.resume_extraction_timeout_seconds * 2, 120)
+        now = datetime.now(UTC)
+        if resume.updated_at:
+            ref_dt = resume.updated_at if resume.updated_at.tzinfo else resume.updated_at.replace(tzinfo=UTC)
+            if (now - ref_dt).total_seconds() > timeout:
+                resume.processing_status = ProcessingStatus.NEEDS_ATTENTION
+                resume.needs_attention_reason = AttentionReason.ANALYSIS_FAILED
+                db.commit()
+                db.refresh(resume)
+
     return ResumeResponse(
         id=resume.id,
         mime_type=resume.mime_type,
@@ -561,10 +604,22 @@ def analyze_stored_resume_ats(
 
     verify_resume_access(resume, current_user, db)
 
+    # Auto-recover if stranded in PROCESSING state beyond timeout lease
+    if resume.processing_status == ProcessingStatus.PROCESSING:
+        settings = get_settings()
+        timeout = max(settings.resume_extraction_timeout_seconds * 2, 120)
+        now = datetime.now(UTC)
+        if resume.updated_at:
+            ref_dt = resume.updated_at if resume.updated_at.tzinfo else resume.updated_at.replace(tzinfo=UTC)
+            if (now - ref_dt).total_seconds() > timeout:
+                resume.processing_status = ProcessingStatus.NEEDS_ATTENTION
+                resume.needs_attention_reason = AttentionReason.ANALYSIS_FAILED
+                db.commit()
+                db.refresh(resume)
+
     text = resume.extracted_text or ""
     if not text.strip() and resume.storage_key:
         try:
-            from app.core.config import get_settings
             from app.services.storage import resolve_safe_storage_path
             from app.services.text_extraction import extract_text_from_file
 
@@ -601,6 +656,19 @@ def _get_authorized_resume(resume_id: UUID, current_user: User, db: Session) -> 
     if not resume:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Resume not found.")
     verify_resume_access(resume, current_user, db)
+
+    # Auto-recover if stranded in PROCESSING state beyond timeout lease
+    if resume.processing_status == ProcessingStatus.PROCESSING:
+        settings = get_settings()
+        timeout = max(settings.resume_extraction_timeout_seconds * 2, 120)
+        now = datetime.now(UTC)
+        if resume.updated_at:
+            ref_dt = resume.updated_at if resume.updated_at.tzinfo else resume.updated_at.replace(tzinfo=UTC)
+            if (now - ref_dt).total_seconds() > timeout:
+                resume.processing_status = ProcessingStatus.NEEDS_ATTENTION
+                resume.needs_attention_reason = AttentionReason.ANALYSIS_FAILED
+                db.commit()
+                db.refresh(resume)
     return resume
 
 
