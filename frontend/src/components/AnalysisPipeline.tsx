@@ -188,12 +188,21 @@ export const AnalysisPipeline: React.FC<AnalysisPipelineProps> = ({
         </div>
       </div>
 
-      {/* Progress Bar when running */}
+      {/* Progress Presentation when running */}
       {isRunning && progressStats && (
-        <div className="mt-4 space-y-1.5" role="progressbar" aria-valuenow={progressStats.percent} aria-valuemin={0} aria-valuemax={100} aria-label="Analysis pipeline progress">
+        <div
+          className="mt-4 space-y-1.5"
+          role="progressbar"
+          aria-valuenow={progressStats.completedCount}
+          aria-valuemin={0}
+          aria-valuemax={progressStats.totalCount}
+          aria-label={`Pipeline stage progress: ${progressStats.completedCount} of ${progressStats.totalCount} stages completed`}
+        >
           <div className="flex justify-between text-[11px] font-mono text-emerald-400">
             <span>Evaluating resume structure and skills...</span>
-            <span>{progressStats.percent}%</span>
+            <span>
+              Stage {progressStats.activeStepNumber} of {progressStats.totalCount} ({progressStats.completedCount} completed)
+            </span>
           </div>
           <div className={`w-full rounded-full h-1.5 overflow-hidden ${isDark ? "bg-slate-800" : "bg-slate-200"}`}>
             <div
@@ -201,6 +210,9 @@ export const AnalysisPipeline: React.FC<AnalysisPipelineProps> = ({
               style={{ width: `${Math.max(10, progressStats.percent)}%` }}
             />
           </div>
+          <p className="text-[10px] text-slate-500">
+            Progress indicates stage completion order, not elapsed execution time.
+          </p>
         </div>
       )}
 

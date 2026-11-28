@@ -529,7 +529,7 @@ export default function CandidateMatchResultsPage() {
               <div>
                 <span className="font-bold text-emerald-400">Algorithmic Compatibility Index: </span>
                 <span className={isDark ? "text-slate-400" : "text-slate-600"}>
-                  This score reflects deterministic semantic matching between your profile credentials and the job description. It serves as an assistive compatibility aid, <strong>not a guaranteed hiring probability</strong> or automated hiring decision.
+                  This score reflects a weighted evaluation of skills coverage, experience alignment, education credentials, and semantic similarity against the job requisition. It serves as an assistive compatibility aid, <strong>not a guaranteed hiring probability</strong> or automated hiring decision.
                 </span>
               </div>
               <div className="shrink-0">
