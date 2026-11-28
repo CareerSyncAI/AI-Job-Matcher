@@ -14,6 +14,7 @@ import platform
 import statistics
 import sys
 import time
+from collections import Counter
 from importlib.metadata import version
 from pathlib import Path
 from typing import Any
@@ -21,17 +22,70 @@ from unittest.mock import Mock, patch
 
 SERVICE_ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = SERVICE_ROOT / "fixtures" / "evaluation" / "challenge_benchmark.json"
+EXPANDED_FIXTURE = FIXTURE.with_name("cross_domain_challenge.json")
 
 if __name__ == "__main__":
     sys.path.insert(0, str(SERVICE_ROOT))
 
+from src.extractors.experience_extractor import ExperienceExtractor  # noqa: E402
+from src.extractors.skill_extractor import SkillExtractor  # noqa: E402
+from src.parsers.section_detector import SectionDetector  # noqa: E402
 from src.similarity.base import BaseSimilarityEngine, SemanticMatchOutput  # noqa: E402
 from src.similarity.baseline_matcher import BaselineSemanticMatcher  # noqa: E402
 from src.similarity.embedding_matcher import SentenceEmbeddingMatcher  # noqa: E402
 
 
-def load_groups() -> list[dict[str, Any]]:
-    return json.loads(FIXTURE.read_text(encoding="utf-8"))["groups"]
+def load_groups(*, expanded: bool = False) -> list[dict[str, Any]]:
+    groups = json.loads(FIXTURE.read_text(encoding="utf-8"))["groups"]
+    if expanded:
+        groups.extend(json.loads(EXPANDED_FIXTURE.read_text(encoding="utf-8"))["groups"])
+    return groups
+
+
+def precision_recall_f1(tp: int, fp: int, fn: int) -> dict[str, float | None]:
+    return {
+        "precision": round(tp / (tp + fp), 4) if tp + fp else None,
+        "recall": round(tp / (tp + fn), 4) if tp + fn else None,
+        "f1": round(2 * tp / (2 * tp + fp + fn), 4) if tp + fp + fn else None,
+    }
+
+
+def extraction_metrics() -> dict[str, Any]:
+    fixture = json.loads(EXPANDED_FIXTURE.read_text(encoding="utf-8"))
+    detector = SectionDetector()
+    skills = SkillExtractor()
+    experience = ExperienceExtractor()
+    counts: Counter[str] = Counter(true_positives=0, false_positives=0, false_negatives=0)
+    skill_errors = []
+    for case in fixture["skill_extraction"]:
+        sections = detector.split_sections(case["text"])
+        actual = {item["canonical_name"] for item in skills.extract_from_sections(sections)}
+        expected = set(case["expected"])
+        extra, missing = actual - expected, expected - actual
+        counts.update(true_positives=len(actual & expected), false_positives=len(extra), false_negatives=len(missing))
+        if extra or missing:
+            skill_errors.append({"id": case["id"], "extra": sorted(extra), "missing": sorted(missing)})
+
+    tenure_cases = fixture["tenure_extraction"]
+    tenure_errors = []
+    for case in tenure_cases:
+        months = experience.extract(case["text"])["total_experience_months"]
+        if months != case["expected_months"]:
+            tenure_errors.append({"id": case["id"], "actual_months": months, "expected_months": case["expected_months"]})
+    return {
+        "skills": {
+            "cases": len(fixture["skill_extraction"]),
+            **counts,
+            **precision_recall_f1(counts["true_positives"], counts["false_positives"], counts["false_negatives"]),
+            "mismatches": skill_errors,
+        },
+        "professional_tenure": {
+            "cases": len(tenure_cases),
+            "exact_matches": len(tenure_cases) - len(tenure_errors),
+            "mean_absolute_error_months": round(sum(abs(e["actual_months"] - e["expected_months"]) for e in tenure_errors) / len(tenure_cases), 4),
+            "mismatches": tenure_errors,
+        },
+    }
 
 
 def run_groups(
@@ -106,7 +160,11 @@ def evidence_metrics(
                 else:
                     counts["true_negatives"] += int(row is not None)
 
-    return {**counts, "mismatches": mismatches}
+    return {
+        **counts,
+        **precision_recall_f1(counts["true_positives"], counts["false_positives"], counts["false_negatives"]),
+        "mismatches": mismatches,
+    }
 
 
 def ordered_results(
@@ -242,6 +300,7 @@ def failure_probes(
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repeats", type=int, default=3, help="Warm timing rounds per engine")
+    parser.add_argument("--expanded", action="store_true", help="Include cross-domain and extraction cases")
     args = parser.parse_args()
     if args.repeats < 1:
         parser.error("--repeats must be at least 1")
@@ -249,7 +308,7 @@ def main() -> None:
     os.environ.setdefault("HF_HUB_OFFLINE", "1")
     os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
 
-    groups = load_groups()
+    groups = load_groups(expanded=args.expanded)
     first_job = groups[0]["job_requisition"]
     first_profile = groups[0]["cases"][0]["candidate_profile"]
 
@@ -305,6 +364,7 @@ def main() -> None:
     }
 
     report = {
+        "dataset": "synthetic_regression",
         "environment": {
             "python": platform.python_version(),
             "platform": platform.platform(),
@@ -336,6 +396,8 @@ def main() -> None:
         "evidence_parity": parity,
         "failure_probes": failure_probes(groups, baseline_outputs),
     }
+    if args.expanded:
+        report["extraction"] = extraction_metrics()
     print(json.dumps(report, indent=2))
 
 

@@ -1,0 +1,655 @@
+{
+  "metadata": {
+    "version": "1.0.0",
+    "provenance": "Author-written synthetic cases and expected outcomes. These are evidence and topical relevance contrasts with no independent hiring or deployment labels."
+  },
+  "groups": [
+    {
+      "id": "software-platform",
+      "job_requisition": {
+        "title": "Platform Engineer",
+        "description": "Operate Kubernetes workloads on production clusters and provision infrastructure with Terraform. Maintain deployment reliability.",
+        "required_skills": [
+          "Kubernetes"
+        ],
+        "preferred_skills": [
+          "Terraform"
+        ]
+      },
+      "cases": [
+        {
+          "id": "platform-direct",
+          "focus": [
+            "experienced"
+          ],
+          "candidate_profile": {
+            "headline": "Platform Engineer",
+            "sections": {
+              "experience": "Operated Kubernetes production clusters and deployed services on them."
+            }
+          },
+          "expected_evidence": {
+            "Kubernetes": "supported",
+            "Terraform": "not_detected"
+          },
+          "rationale": "Operated the required orchestrator. No Terraform claim."
+        },
+        {
+          "id": "platform-transfer",
+          "focus": [
+            "career_transition"
+          ],
+          "candidate_profile": {
+            "headline": "Cloud Infrastructure Engineer",
+            "sections": {
+              "experience": "Operated AWS ECS production clusters and used Terraform to provision cloud infrastructure."
+            }
+          },
+          "expected_evidence": {
+            "Kubernetes": "not_detected",
+            "Terraform": "supported"
+          },
+          "rationale": "ECS work transfers to orchestration, and Terraform is supported. ECS does not establish Kubernetes use."
+        },
+        {
+          "id": "platform-unrelated",
+          "focus": [
+            "irrelevant_experience"
+          ],
+          "candidate_profile": {
+            "headline": "Office Coordinator",
+            "sections": {
+              "experience": "Booked meeting rooms and scheduled office maintenance across branches."
+            }
+          },
+          "expected_evidence": {
+            "Kubernetes": "not_detected",
+            "Terraform": "not_detected"
+          },
+          "rationale": "Office coordination supplies no infrastructure evidence."
+        }
+      ],
+      "semantic_order": [
+        [
+          "platform-direct",
+          "platform-unrelated",
+          "Production cluster work is closer to operating a platform."
+        ],
+        [
+          "platform-transfer",
+          "platform-unrelated",
+          "AWS ECS and infrastructure provisioning are topically related."
+        ]
+      ],
+      "qualification_order": [
+        [
+          "platform-direct",
+          "platform-transfer",
+          "The required skill takes precedence over the preferred one."
+        ]
+      ]
+    },
+    {
+      "id": "data-science-ml",
+      "job_requisition": {
+        "title": "Machine Learning Engineer",
+        "description": "Train and validate image classification models in PyTorch. Report model quality and use Python to automate experiments.",
+        "required_skills": [
+          "PyTorch"
+        ],
+        "preferred_skills": [
+          "Python"
+        ]
+      },
+      "cases": [
+        {
+          "id": "ml-fresher",
+          "focus": [
+            "fresher"
+          ],
+          "candidate_profile": {
+            "headline": "Computer Science Graduate",
+            "sections": {
+              "projects": "Built a PyTorch image classifier and used Python for model validation on held-out images."
+            }
+          },
+          "expected_evidence": {
+            "PyTorch": "supported",
+            "Python": "supported"
+          },
+          "rationale": "The capstone directly demonstrates both technologies without claiming employment."
+        },
+        {
+          "id": "ml-overlap",
+          "focus": [
+            "cross_domain"
+          ],
+          "candidate_profile": {
+            "headline": "Retail Store Supervisor",
+            "sections": {
+              "experience": "Built a customer service training schedule and handled inventory counts."
+            }
+          },
+          "expected_evidence": {
+            "PyTorch": "not_detected",
+            "Python": "not_detected"
+          },
+          "rationale": "Training staff does not establish model training or programming skills."
+        }
+      ],
+      "semantic_order": [
+        [
+          "ml-fresher",
+          "ml-overlap",
+          "Image classification work aligns with the task context."
+        ]
+      ],
+      "qualification_order": [
+        [
+          "ml-fresher",
+          "ml-overlap",
+          "Both named technologies are evidenced only in the capstone profile."
+        ]
+      ]
+    },
+    {
+      "id": "accounting-ap",
+      "job_requisition": {
+        "title": "Accounts Payable Analyst",
+        "description": "Process vendor invoices, reconcile payment exceptions, and maintain accounts payable. Bank reconciliation is useful.",
+        "required_skills": [
+          "Accounts Payable"
+        ],
+        "preferred_skills": [
+          "Bank Reconciliation"
+        ]
+      },
+      "cases": [
+        {
+          "id": "accounts-direct",
+          "focus": [
+            "alternative_terminology"
+          ],
+          "candidate_profile": {
+            "headline": "Invoice Analyst",
+            "sections": {
+              "experience": "Managed AP invoices and performed bank reconciliation for the monthly close."
+            }
+          },
+          "expected_evidence": {
+            "Accounts Payable": "supported",
+            "Bank Reconciliation": "supported"
+          },
+          "rationale": "AP modifies invoices. The preferred practice is also stated as completed work."
+        },
+        {
+          "id": "accounts-ambiguous",
+          "focus": [
+            "ambiguous_skill"
+          ],
+          "candidate_profile": {
+            "headline": "School Office Assistant",
+            "sections": {
+              "projects": "Built AP Physics demonstrations for students. Maintained the general ledger for a student club."
+            }
+          },
+          "expected_evidence": {
+            "Accounts Payable": "not_detected",
+            "Bank Reconciliation": "not_detected"
+          },
+          "rationale": "AP refers to Advanced Placement. A ledger in a different sentence does not establish accounts payable or bank reconciliation."
+        },
+        {
+          "id": "accounts-adjacent",
+          "focus": [
+            "transferable_nonidentical"
+          ],
+          "candidate_profile": {
+            "headline": "Payroll Clerk",
+            "sections": {
+              "experience": "Managed payroll adjustments and reconciled time sheets."
+            }
+          },
+          "expected_evidence": {
+            "Accounts Payable": "not_detected",
+            "Bank Reconciliation": "not_detected"
+          },
+          "rationale": "Payroll administration is adjacent finance work. Neither named competency is demonstrated."
+        }
+      ],
+      "semantic_order": [
+        [
+          "accounts-direct",
+          "accounts-ambiguous",
+          "Invoice processing is closer to the job than classroom demonstrations."
+        ]
+      ],
+      "qualification_order": [
+        [
+          "accounts-direct",
+          "accounts-ambiguous",
+          "An accounting-context AP mention is stronger than the course acronym."
+        ]
+      ]
+    },
+    {
+      "id": "healthcare-ward",
+      "job_requisition": {
+        "title": "Ward Support Associate",
+        "description": "Maintain electronic health records and monitor vital signs on inpatient wards. Direct patient care is desirable.",
+        "required_skills": [
+          "Electronic Health Records",
+          "Vital Signs Monitoring"
+        ],
+        "preferred_skills": [
+          "Patient Care"
+        ]
+      },
+      "cases": [
+        {
+          "id": "ward-direct",
+          "focus": [
+            "experienced"
+          ],
+          "candidate_profile": {
+            "headline": "Clinical Assistant",
+            "sections": {
+              "experience": "Used an EHR for ward documentation. Managed vital signs monitoring and delivered direct patient care."
+            }
+          },
+          "expected_evidence": {
+            "Electronic Health Records": "supported",
+            "Vital Signs Monitoring": "supported",
+            "Patient Care": "supported"
+          },
+          "rationale": "The text attributes ward records, vital signs and patient care to the candidate."
+        },
+        {
+          "id": "ward-stuffing",
+          "focus": [
+            "keyword_stuffing"
+          ],
+          "candidate_profile": {
+            "headline": "Ward Volunteer",
+            "sections": {
+              "summary": "Electronic health records | EHR | EHR | Vital signs monitoring | Vital signs monitoring | Patient care."
+            }
+          },
+          "expected_evidence": {
+            "Electronic Health Records": "insufficient_information",
+            "Vital Signs Monitoring": "insufficient_information",
+            "Patient Care": "insufficient_information"
+          },
+          "rationale": "A repeated headline-style list gives no documented use or explicit structured declaration."
+        },
+        {
+          "id": "ward-denial",
+          "focus": [
+            "explicit_negation"
+          ],
+          "candidate_profile": {
+            "headline": "Healthcare Receptionist",
+            "sections": {
+              "experience": "No experience with EHR or vital signs monitoring. Managed visitor bookings."
+            }
+          },
+          "expected_evidence": {
+            "Electronic Health Records": "not_detected",
+            "Vital Signs Monitoring": "not_detected",
+            "Patient Care": "not_detected"
+          },
+          "rationale": "Both mandatory skills are denied and patient care is unmentioned."
+        }
+      ],
+      "semantic_order": [
+        [
+          "ward-direct",
+          "ward-denial",
+          "Patient-facing ward duties are closer than visitor bookings."
+        ]
+      ],
+      "qualification_order": [
+        [
+          "ward-direct",
+          "ward-stuffing",
+          "Documented candidate work is stronger than repeated keywords."
+        ],
+        [
+          "ward-direct",
+          "ward-denial",
+          "Documented use outweighs explicit absence."
+        ]
+      ]
+    },
+    {
+      "id": "business-analysis",
+      "job_requisition": {
+        "title": "Business Intelligence Analyst",
+        "description": "Build Power BI dashboards and lead stakeholder management for business reporting. SQL is useful for querying source data.",
+        "required_skills": [
+          "Power BI",
+          "Stakeholder Management"
+        ],
+        "preferred_skills": [
+          "SQL"
+        ]
+      },
+      "cases": [
+        {
+          "id": "bi-direct",
+          "focus": [
+            "alternative_terminology"
+          ],
+          "candidate_profile": {
+            "headline": "Business Reporting Analyst",
+            "sections": {
+              "experience": "Built PowerBI dashboards using SQL and led stakeholder engagement for monthly reporting."
+            }
+          },
+          "expected_evidence": {
+            "Power BI": "supported",
+            "Stakeholder Management": "supported",
+            "SQL": "supported"
+          },
+          "rationale": "PowerBI and stakeholder engagement use taxonomy aliases. SQL is used in the work."
+        },
+        {
+          "id": "bi-transfer",
+          "focus": [
+            "career_transition"
+          ],
+          "candidate_profile": {
+            "headline": "Retail Demand Analyst",
+            "sections": {
+              "experience": "Developed Tableau dashboards and led stakeholder engagement for retail demand planning."
+            }
+          },
+          "expected_evidence": {
+            "Power BI": "not_detected",
+            "Stakeholder Management": "supported",
+            "SQL": "not_detected"
+          },
+          "rationale": "Tableau transfers conceptually. The candidate independently demonstrates the stakeholder work."
+        },
+        {
+          "id": "bi-unrelated",
+          "focus": [
+            "irrelevant_experience"
+          ],
+          "candidate_profile": {
+            "headline": "Stage Technician",
+            "sections": {
+              "experience": "Designed theater lighting and maintained sound equipment for rehearsals."
+            }
+          },
+          "expected_evidence": {
+            "Power BI": "not_detected",
+            "Stakeholder Management": "not_detected",
+            "SQL": "not_detected"
+          },
+          "rationale": "The work has no evidence for any specified skill."
+        }
+      ],
+      "semantic_order": [
+        [
+          "bi-transfer",
+          "bi-unrelated",
+          "Dashboard work is closer to the role even without Power BI."
+        ],
+        [
+          "bi-direct",
+          "bi-unrelated",
+          "Business reporting work is closer to the analyst role."
+        ]
+      ],
+      "qualification_order": [
+        [
+          "bi-direct",
+          "bi-transfer",
+          "The direct profile documents both mandatory skills."
+        ]
+      ]
+    },
+    {
+      "id": "digital-marketing",
+      "job_requisition": {
+        "title": "SEO Marketing Associate",
+        "description": "Improve organic search visibility through search engine optimization. Campaign reporting and content strategy are useful.",
+        "required_skills": [
+          "Search Engine Optimization"
+        ],
+        "preferred_skills": [
+          "Campaign Analytics",
+          "Content Marketing"
+        ]
+      },
+      "cases": [
+        {
+          "id": "marketing-direct",
+          "focus": [
+            "relevant_experience"
+          ],
+          "candidate_profile": {
+            "headline": "Search Marketing Associate",
+            "sections": {
+              "experience": "Implemented SEO for product pages and built campaign analytics dashboards."
+            }
+          },
+          "expected_evidence": {
+            "Search Engine Optimization": "supported",
+            "Campaign Analytics": "supported",
+            "Content Marketing": "not_detected"
+          },
+          "rationale": "Candidate reports SEO and campaign analytics work. Content marketing is unmentioned."
+        },
+        {
+          "id": "marketing-learning",
+          "focus": [
+            "learning_only"
+          ],
+          "candidate_profile": {
+            "headline": "Content Coordinator",
+            "sections": {
+              "experience": "Developed content strategy for a newsletter. Currently learning SEO."
+            }
+          },
+          "expected_evidence": {
+            "Search Engine Optimization": "insufficient_information",
+            "Campaign Analytics": "not_detected",
+            "Content Marketing": "supported"
+          },
+          "rationale": "Content work is distinct preferred evidence. Learning alone does not establish SEO."
+        }
+      ],
+      "semantic_order": [
+        [
+          "marketing-direct",
+          "marketing-learning",
+          "Product-page search work aligns with organic search responsibility."
+        ]
+      ],
+      "qualification_order": [
+        [
+          "marketing-direct",
+          "marketing-learning",
+          "Demonstrated mandatory skill outweighs preferred-only experience."
+        ]
+      ]
+    },
+    {
+      "id": "project-risk",
+      "job_requisition": {
+        "title": "Project Risk Coordinator",
+        "description": "Maintain the project risk register and oversee risk management. Project planning is desirable.",
+        "required_skills": [
+          "Risk Management"
+        ],
+        "preferred_skills": [
+          "Project Planning"
+        ]
+      },
+      "cases": [
+        {
+          "id": "risk-direct",
+          "focus": [
+            "relevant_experience"
+          ],
+          "candidate_profile": {
+            "headline": "Project Coordinator",
+            "sections": {
+              "experience": "Managed risk management workshops and maintained a project plan for delivery milestones."
+            }
+          },
+          "expected_evidence": {
+            "Risk Management": "supported",
+            "Project Planning": "supported"
+          },
+          "rationale": "The profile links both requirements to candidate work."
+        },
+        {
+          "id": "risk-inflated",
+          "focus": [
+            "inflated_experience_claim"
+          ],
+          "candidate_profile": {
+            "headline": "Project Manager",
+            "sections": {
+              "summary": "Claims 12 years of project management. No experience with risk management. Currently learning project planning."
+            }
+          },
+          "expected_evidence": {
+            "Risk Management": "not_detected",
+            "Project Planning": "insufficient_information"
+          },
+          "rationale": "The undated years claim cannot substitute for the skill evidence that the text denies."
+        },
+        {
+          "id": "risk-sparse",
+          "focus": [
+            "incomplete_resume"
+          ],
+          "candidate_profile": {
+            "headline": "Coordinator"
+          },
+          "expected_evidence": {
+            "Risk Management": "insufficient_information",
+            "Project Planning": "insufficient_information"
+          },
+          "rationale": "The title supplies too little material to assess either skill."
+        }
+      ],
+      "semantic_order": [
+        [
+          "risk-direct",
+          "risk-sparse",
+          "A documented risk and planning record is more relevant than a generic title alone."
+        ]
+      ],
+      "qualification_order": [
+        [
+          "risk-direct",
+          "risk-inflated",
+          "Claimed seniority cannot override the stated mandatory skill gap."
+        ]
+      ]
+    }
+  ],
+  "skill_extraction": [
+    {
+      "id": "skill-software",
+      "text": "Technical Skills\nPython, Kubernetes, Terraform",
+      "expected": [
+        "Python",
+        "Kubernetes",
+        "Terraform"
+      ]
+    },
+    {
+      "id": "skill-data",
+      "text": "Academic Projects\nBuilt a classifier using PyTorch.",
+      "expected": [
+        "PyTorch"
+      ]
+    },
+    {
+      "id": "skill-ap-cross-context",
+      "text": "Summary\nBuilt AP Physics demonstrations.\nWork Experience\nMaintained the general ledger.",
+      "expected": [
+        "General Ledger"
+      ]
+    },
+    {
+      "id": "skill-finance",
+      "text": "Work Experience\nManaged AP invoices and bank reconciliation.",
+      "expected": [
+        "Accounts Payable",
+        "Bank Reconciliation"
+      ]
+    },
+    {
+      "id": "skill-health",
+      "text": "Clinical Skills\nElectronic health records, vital signs monitoring, patient care",
+      "expected": [
+        "Electronic Health Records",
+        "Vital Signs Monitoring",
+        "Patient Care"
+      ]
+    },
+    {
+      "id": "skill-business",
+      "text": "Skills\nPowerBI, requirements elicitation",
+      "expected": [
+        "Power BI",
+        "Requirements Gathering"
+      ]
+    },
+    {
+      "id": "skill-marketing",
+      "text": "Skills\nSEO, campaign analytics",
+      "expected": [
+        "Search Engine Optimization",
+        "Campaign Analytics"
+      ]
+    },
+    {
+      "id": "skill-project",
+      "text": "Skills\nProject planning, risk management",
+      "expected": [
+        "Project Planning",
+        "Risk Management"
+      ]
+    },
+    {
+      "id": "skill-absent",
+      "text": "Summary\nLooking for an entry-level position.",
+      "expected": []
+    }
+  ],
+  "tenure_extraction": [
+    {
+      "id": "tenure-academic-only",
+      "text": "Academic Projects\nCapstone | Jan 2020 - Dec 2023",
+      "expected_months": 0
+    },
+    {
+      "id": "tenure-overlap",
+      "text": "Professional Experience\nAnalyst at Apex | Jan 2020 - Dec 2022\nConsultant at Beta | Jan 2022 - Dec 2023",
+      "expected_months": 47
+    },
+    {
+      "id": "tenure-claimed-not-dated",
+      "text": "Summary\nClaims 12 years of project management experience.",
+      "expected_months": 0
+    },
+    {
+      "id": "tenure-internship-only",
+      "text": "Work Experience\nAnalyst Intern at Apex | Jan 2024 - Mar 2024",
+      "expected_months": 0
+    },
+    {
+      "id": "tenure-cross-section",
+      "text": "Academic Projects\nCapstone | Jan 2020 - Dec 2023\nClinical Experience\nClinical Assistant at Ward | Jan 2024 - Dec 2024",
+      "expected_months": 11
+    }
+  ]
+}

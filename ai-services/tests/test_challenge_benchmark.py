@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from benchmarks.run_challenge import evidence_metrics, load_groups, run_groups
+from benchmarks.run_challenge import evidence_metrics, extraction_metrics, load_groups, run_groups
 from src.api.schemas import CandidateProfilePayload, JobRequisitionPayload
 from src.similarity.baseline_matcher import BaselineSemanticMatcher
 
@@ -31,8 +31,9 @@ REQUIRED_FOCUS = {
 }
 
 
-def test_challenge_groups_have_unique_inputs_and_complete_annotations():
-    groups = load_groups()
+@pytest.mark.parametrize("expanded", [False, True])
+def test_challenge_groups_have_unique_inputs_and_complete_annotations(expanded):
+    groups = load_groups(expanded=expanded)
     job_ids = set()
     job_payloads = set()
     case_ids = set()
@@ -70,6 +71,19 @@ def test_challenge_groups_have_unique_inputs_and_complete_annotations():
                 assert reason.strip()
             assert rankings
     assert REQUIRED_FOCUS <= focus
+    if expanded:
+        assert {"fresher", "career_transition", "inflated_experience_claim", "incomplete_resume"} <= focus
+
+
+def test_expanded_extraction_reports_counts_and_tenure():
+    report = extraction_metrics()
+    skills = report["skills"]
+    assert skills["cases"] == 9
+    assert skills["true_positives"] + skills["false_negatives"] == 16
+    tenure = report["professional_tenure"]
+    assert tenure["cases"] == 5
+    assert tenure["exact_matches"] == tenure["cases"]
+    assert tenure["mean_absolute_error_months"] == 0
 
 
 @pytest.mark.parametrize(
