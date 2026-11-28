@@ -587,3 +587,118 @@ test('Partial ATS normalization & UI accessibility checks', async () => {
   assert.ok(pipelineSrc.includes('aria-current={isStageRunning ? "step" : undefined}'));
   assert.ok(pipelineSrc.includes('Check Status'));
 });
+
+test('16. React Strict Mode remount simulation: dispose then create new controller works correctly', async () => {
+  let callCount = 0;
+  const createMockClient = () => ({
+    getLatestAnalysisStatus: async () => {
+      callCount += 1;
+      return makeStatus({ status: 'ready', run_id: null, current_stage: 'ready' });
+    },
+    startAnalysis: async () => makeStatus(),
+    retryAnalysis: async () => makeStatus(),
+    getRunStatus: async () => makeStatus(),
+  });
+
+  // First mount
+  const controller1 = new ResumeStudioLifecycleController({
+    pollIntervalMs: 5,
+    onStateChange: () => {},
+    client: createMockClient(),
+  });
+  await controller1.applyResumeRecord({ id: 'res-1', processing_status: 'COMPLETED' });
+  assert.equal(controller1.getSnapshot().phase, 'ready_for_analysis');
+  assert.equal(callCount, 1);
+
+  // Strict Mode unmount/cleanup
+  controller1.dispose();
+
+  // Strict Mode remount with new instance
+  const controller2 = new ResumeStudioLifecycleController({
+    pollIntervalMs: 5,
+    onStateChange: () => {},
+    client: createMockClient(),
+  });
+  await controller2.applyResumeRecord({ id: 'res-1', processing_status: 'COMPLETED' });
+  assert.equal(controller2.getSnapshot().phase, 'ready_for_analysis');
+  assert.equal(callCount, 2);
+  controller2.dispose();
+});
+
+test('17. Ingestion readiness polling: progresses from validating to ready when processing_status completes', async () => {
+  let recordChecks = 0;
+  let analysisCalls = 0;
+
+  const controller = new ResumeStudioLifecycleController({
+    pollIntervalMs: 5,
+    onStateChange: () => {},
+    client: {
+      getResumeRecord: async () => {
+        recordChecks += 1;
+        if (recordChecks >= 2) {
+          return { id: 'res-1', processing_status: 'COMPLETED' };
+        }
+        return { id: 'res-1', processing_status: 'PROCESSING' };
+      },
+      getLatestAnalysisStatus: async () => {
+        analysisCalls += 1;
+        return makeStatus({ status: 'ready', run_id: null, current_stage: 'ready' });
+      },
+      startAnalysis: async () => makeStatus(),
+      retryAnalysis: async () => makeStatus(),
+      getRunStatus: async () => makeStatus(),
+    },
+  });
+
+  await controller.applyResumeRecord({ id: 'res-1', processing_status: 'QUEUED' });
+  assert.equal(controller.getSnapshot().phase, 'validating');
+
+  await waitUntil(() => controller.getSnapshot().phase === 'ready_for_analysis', 3000);
+  assert.ok(recordChecks >= 2);
+  assert.equal(analysisCalls, 1);
+  controller.dispose();
+});
+
+test('18. Ambiguous transient failure on start analysis automatically recovers server run status', async () => {
+  let statusCalls = 0;
+  const controller = new ResumeStudioLifecycleController({
+    pollIntervalMs: 5,
+    onStateChange: () => {},
+    client: {
+      getLatestAnalysisStatus: async () => {
+        statusCalls += 1;
+        if (statusCalls === 1) {
+          return makeStatus({ status: 'ready', run_id: null, current_stage: 'ready' });
+        }
+        // On recovery status check after dropped start response, server reports it is indeed queued
+        return makeStatus({ status: 'queued', run_id: 'run-recovered', current_stage: 'queued' });
+      },
+      startAnalysis: async () => {
+        const netErr = new Error('Network timeout (dropped connection)');
+        netErr.code = 'ECONNABORTED';
+        throw netErr;
+      },
+      retryAnalysis: async () => makeStatus(),
+      getRunStatus: async () => {
+        return makeStatus({
+          status: 'completed',
+          run_id: 'run-recovered',
+          current_stage: 'completed',
+          result_available: true,
+          result: makeCompletedResult(90),
+        });
+      },
+    },
+  });
+
+  // Transition to ready
+  await controller.applyResumeRecord({ id: 'res-1', processing_status: 'COMPLETED' });
+  await waitUntil(() => controller.getSnapshot().phase === 'ready_for_analysis');
+
+  // Trigger start - should fail transiently but recover latest status and proceed
+  await controller.startOrRetryAnalysis();
+  await waitUntil(() => controller.getSnapshot().phase === 'completed', 2000);
+  assert.equal(statusCalls, 2); // Initial apply + transient recovery
+  assert.equal(controller.getSnapshot().activeRunId, 'run-recovered');
+  controller.dispose();
+});

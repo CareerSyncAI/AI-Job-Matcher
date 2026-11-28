@@ -27,6 +27,10 @@ export interface ResumeStudioApiClient {
     runId: string,
     signal?: AbortSignal
   ): Promise<ResumeAnalysisStatusResponse>;
+  getResumeRecord?(
+    resumeId: string,
+    signal?: AbortSignal
+  ): Promise<ResumeRecordSummary | null>;
 }
 
 export interface ResumeStudioLifecycleSnapshot {
@@ -429,6 +433,10 @@ export class ResumeStudioLifecycleController {
         parsedData: null,
         atsError: null,
       });
+
+      if (recordPhase === "validating" && this.client.getResumeRecord) {
+        void this.runIngestionPollLoop(resumeId, resumeGen);
+      }
       return;
     }
 
@@ -447,6 +455,67 @@ export class ResumeStudioLifecycleController {
     });
 
     await this.recoverLatestStatus(resumeId, resumeGen);
+  }
+
+  private async runIngestionPollLoop(
+    resumeId: string,
+    resumeGen: number
+  ): Promise<void> {
+    const maxAttempts = 30; // Max ~60-90s
+    let attempts = 0;
+
+    while (
+      !this.disposed &&
+      this.resumeGeneration === resumeGen &&
+      this.snapshot.resumeId === resumeId &&
+      this.snapshot.phase === "validating" &&
+      attempts < maxAttempts
+    ) {
+      attempts += 1;
+      const delayMs = Math.min(
+        this.pollIntervalMs * 2 + attempts * 50,
+        4000
+      );
+      const timerSignal = this.createRequestSignal();
+      const continued = await sleepWithAbort(delayMs, timerSignal);
+      if (!continued || !this.isCurrentResume(resumeId, resumeGen) || this.snapshot.phase !== "validating") {
+        return;
+      }
+
+      try {
+        if (!this.client.getResumeRecord) return;
+        const record = await this.client.getResumeRecord(resumeId, timerSignal);
+        if (!this.isCurrentResume(resumeId, resumeGen) || this.snapshot.phase !== "validating") {
+          return;
+        }
+
+        if (record) {
+          const nextPhase = derivePhaseFromResumeRecord(record);
+          if (nextPhase !== "validating" && nextPhase !== "uploading") {
+            // Processing status completed or moved to attention / ready
+            await this.applyResumeRecord(record);
+            return;
+          }
+        }
+      } catch (err: unknown) {
+        const classified = classifyApiError(err);
+        if (classified.kind === "canceled") return;
+        // Keep polling on transient errors during ingestion validation
+      }
+    }
+
+    if (
+      !this.disposed &&
+      this.resumeGeneration === resumeGen &&
+      this.snapshot.resumeId === resumeId &&
+      this.snapshot.phase === "validating" &&
+      attempts >= maxAttempts
+    ) {
+      this.emit({
+        connectionWarning:
+          "Resume validation is taking longer than expected. You can check status or refresh anytime.",
+      });
+    }
   }
 
   public async recoverLatestStatus(
@@ -556,6 +625,25 @@ export class ResumeStudioLifecycleController {
       if (classified.kind === "conflict") {
         await this.recoverLatestStatus(resumeId, resumeGen);
         return;
+      }
+
+      if (classified.kind === "transient") {
+        // Ambiguous failure: network dropped during start/retry. The server might have accepted the request.
+        // Try recovering status once before failing.
+        try {
+          const statusRes = await this.client.getLatestAnalysisStatus(resumeId);
+          if (
+            this.isCurrentResume(resumeId, resumeGen) &&
+            this.actionGeneration === actionGen &&
+            statusRes &&
+            (statusRes.status === "queued" || statusRes.status === "running" || statusRes.status === "completed")
+          ) {
+            this.applyAnalysisPayload(resumeId, resumeGen, statusRes);
+            return;
+          }
+        } catch {
+          // If recovery status check also fails, fall through to emit failure
+        }
       }
 
       this.emit({

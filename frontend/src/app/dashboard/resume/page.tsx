@@ -199,6 +199,20 @@ export default function ResumePage() {
           );
           return res.data;
         },
+        getResumeRecord: async (resumeId, signal) => {
+          const res = await api.get<ResumeRecordSummary[] | ResumeRecordSummary>(
+            "/profile/resumes",
+            { signal }
+          );
+          if (Array.isArray(res.data)) {
+            const found = res.data.find((r) => r.id === resumeId);
+            return found || res.data[0] || null;
+          }
+          if (res.data && (res.data as ResumeRecordSummary).id === resumeId) {
+            return res.data as ResumeRecordSummary;
+          }
+          return null;
+        },
       },
     });
     controllerRef.current = controller;
