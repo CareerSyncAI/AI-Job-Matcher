@@ -10,10 +10,12 @@ Defines:
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import logging
 import math
 import re
+import threading
 from abc import ABC, abstractmethod
 from collections import Counter
 from collections.abc import Callable
@@ -216,6 +218,7 @@ class AIServiceDiagnosticMatcher(BaseSemanticMatcher):
         self.fallback_matcher = fallback_matcher or SublinearTFCosineMatcher()
         self.client_factory = client_factory
         self._cache: dict[str, dict[str, Any]] = {}
+        self._lock = threading.Lock()
 
     @property
     def scoring_matcher_id(self) -> str:
@@ -257,9 +260,12 @@ class AIServiceDiagnosticMatcher(BaseSemanticMatcher):
             }
             return self._with_diagnostics(baseline, diagnostics)
 
-        cache_key = hashlib.sha256(f"{candidate_text.strip()}:{job_text.strip()}".encode()).hexdigest()
-        if cache_key in self._cache:
-            diagnostics["ai_service"] = dict(self._cache[cache_key])
+        cache_key_material = f"{candidate_text.strip()}:{job_text.strip()}:{self.scoring_matcher_id}"
+        cache_key = hashlib.sha256(cache_key_material.encode("utf-8")).hexdigest()
+        with self._lock:
+            cached_entry = self._cache.get(cache_key)
+        if cached_entry is not None:
+            diagnostics["ai_service"] = copy.deepcopy(cached_entry)
             return self._with_diagnostics(baseline, diagnostics)
 
         payload = {
@@ -298,10 +304,11 @@ class AIServiceDiagnosticMatcher(BaseSemanticMatcher):
                 "used_for_ranking": False,
             }
             if service_result.get("status") == "ok":
-                if len(self._cache) >= _MAX_DIAGNOSTIC_CACHE_ENTRIES:
-                    self._cache.pop(next(iter(self._cache)), None)
-                self._cache[cache_key] = ai_diag
-            diagnostics["ai_service"] = ai_diag
+                with self._lock:
+                    if len(self._cache) >= _MAX_DIAGNOSTIC_CACHE_ENTRIES:
+                        self._cache.pop(next(iter(self._cache)), None)
+                    self._cache[cache_key] = copy.deepcopy(ai_diag)
+            diagnostics["ai_service"] = copy.deepcopy(ai_diag)
         except (httpx.HTTPError, ValueError, TypeError, KeyError) as exc:
             diagnostics["ai_service"] = {
                 "requested_method": "embedding",
