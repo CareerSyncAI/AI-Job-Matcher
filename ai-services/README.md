@@ -117,27 +117,43 @@ pip install -r requirements.txt
 ```
 
 ### 2. Environment Configuration
-Create a `.env` file or export the following variables:
-```ini
-AI_SERVICE_API_KEY="dev-ai-service-key-change-in-prod"
-SEMANTIC_MATCHER="baseline"  # Options: "baseline" | "embedding"
-EMBEDDING_MODEL_CACHE_DIR="models/cache"
+In the Windows PowerShell session used to launch the service, set the local API key expected by the backend and select the matcher. Lexical matching is the default. Set `SEMANTIC_MATCHER` to `embedding` only when the dense diagnostic is part of the demonstration.
+
+```powershell
+$env:AI_SERVICE_API_KEY = 'dev-ai-service-key-change-in-prod'
+$env:SEMANTIC_MATCHER = 'baseline'
+$env:EMBEDDING_DEVICE = 'cpu'
+$env:EMBEDDING_CACHE_DIR = Join-Path $env:USERPROFILE '.cache/huggingface/hub'
 ```
 
-### 3. Model Download & Smoke Test
-To verify the offline pretrained model and test CPU inference latency:
-```bash
+### 3. Offline Model Readiness
+
+The service resolves model and tokenizer files from the local cache. If the diagnostic is needed and the pinned snapshot is missing, prepare it from a connected terminal using the AI Services virtual environment. This is an explicit setup step.
+
+```powershell
+python -c "from huggingface_hub import snapshot_download; snapshot_download('sentence-transformers/all-MiniLM-L6-v2', revision='1110a243fdf4706b3f48f1d95db1a4f5529b4d41', cache_dir=r'$env:EMBEDDING_CACHE_DIR', allow_patterns=['*.json','1_Pooling/config.json','model.safetensors','vocab.txt'])"
+```
+
+For the offline demonstration, set the following variables and run the smoke test. An `ok` result with `sentence_embedding` verifies the cached model. Keep the cache from the preparation step accessible to the account running AI Services.
+
+```powershell
+$env:HF_HUB_OFFLINE = '1'
+$env:TRANSFORMERS_OFFLINE = '1'
+$env:OMP_NUM_THREADS = '2'
+$env:MKL_NUM_THREADS = '2'
 python smoke_test_embedding.py
 ```
 
+Dense initialization is lazy. The first dense request waits for CPU initialization, and concurrent requests share the same attempt. If the cache is missing and fallback is enabled, the service reports `fallback` and returns deterministic similarity and evidence. After preparing a missing cache, restart the process to clear its recorded initialization failure.
+
 ### 4. Running the Microservice
 ```bash
-uvicorn src.api.app:app --host 0.0.0.0 --port 8001 --reload
+uvicorn src.api.app:app --host 127.0.0.1 --port 8001
 ```
 
 ### 5. Running Tests & Benchmarks
 ```bash
-# Run complete test suite (39 tests)
+# Run the complete test suite
 pytest -v
 
 # Run the 30-pair comparative evaluation harness

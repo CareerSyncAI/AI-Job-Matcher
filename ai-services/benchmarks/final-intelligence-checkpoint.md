@@ -1,5 +1,54 @@
 # CareerSyncAI intelligence checkpoint
 
+## Feature-freeze checkpoint (AI13–AI20)
+
+Baseline `d23473286bf164d4f3cb0cf69e66ca913ed6c194`. Runtime implementation measured at `31e66a1`. Backend consumer and cross-runtime export `e0cd1426468234efe208b6efef590bfc4332b954`. Frontend consumer `80efa6e01a5a79d022b37d0de53009da9279cd64`.
+
+### Implemented and supported locally
+
+- AI Services distinguishes external ownership, observation, support and collaborative candidate action. Copying structured skills into profile text and repeating matching aliases or identical narrative lines does not add candidate evidence or score input. The former Airflow and Kafka examples are development regressions. [Annotation protocol](independent-resume-evaluation.md)
+- The local application uses deterministic backend qualification tiers and a weighted match index. AI Services offers deterministic sublinear TF cosine and a cached CPU MiniLM diagnostic. Both AI Services engines share evidence and uncertainty. A direct structured declaration has separate provenance from demonstrated use. Transferable backend evidence earns partial skill credit and does not satisfy direct required coverage. The candidate screen displays the backend composite index. The [consumer audit](qualification-calibration.md) documents a remaining “All met” presentation edge case.
+- PDF parsing reorders pages with a stable gutter and independently recognized headings. Both generated sidebar orientations improved from zero of four expected section assignments to four of four, with order preserved inside each section. The tested one-column layout kept its right-aligned dates in place. Ambiguous layouts retain the current layout order. DOCX tables, repeated and inline headings, academic projects, clinical rotations, empty and corrupt documents, and image-only PDF warnings are covered. Scanned PDFs require searchable text or external OCR.
+- MiniLM and its tokenizer load from local files only. Concurrent startup requests share the load attempt, including failure. Cached loading is lazy and the first dense request waits. Invalid embeddings and initialization or encoding failures retain deterministic fallback. Prepare the exact pinned revision before the demonstration if dense diagnostics are needed. [Windows settings and smoke test](../README.md#3-offline-model-readiness)
+
+### Measured evaluation
+
+Both exports used Python 3.11.9, CPU PyTorch, a pinned local MiniLM snapshot, offline Hub and Transformers flags, and two OpenMP and MKL threads. The original and expanded challenge, two independent-challenge partitions, and the 30- and 120-pair comparisons were rerun. All reference annotations are synthetic or curated. The original held-out partition is a regression slice for this round.
+
+| Metric | AI12 baseline | Freeze |
+| --- | ---: | ---: |
+| Original evidence statuses | 58/58 | 58/58 |
+| Expanded evidence statuses | 104/104 | 104/104 |
+| Expanded skill extraction precision / recall / F1 | 1 / 1 / 1 | 1 / 1 / 1 |
+| Expanded lexical topical / display qualification / mandatory-first | 20/20 · 14/18 · 18/18 | 20/20 · 14/18 · 18/18 |
+| Expanded professional tenure | 5/5, 0-month MAE | 5/5, 0-month MAE |
+| Independent challenge evidence statuses | 70/72 | 72/72 |
+| Former held-out exact statuses | 40/42 | 42/42 |
+| Former held-out skill extraction precision / recall / F1 | 1 / .8889 / .9412 | 1 / .8889 / .9412 |
+| Independent challenge expected sections / exact tenure | 34/36 · 36/36 | 34/36 · 36/36 |
+| Former held-out MiniLM topical / mandatory-first qualification | 14/14 · 14/14 | 14/14 · 14/14 |
+| Fresh attribution and duplicate controls | 2/11 | 11/11 |
+| 30-pair held-out Spearman, lexical / MiniLM | .8774 / .8552 | .8774 / .8552 |
+| 120-pair held-out NDCG@5, lexical / MiniLM | .9646 / .9577 | .9646 / .9577 |
+| Expanded lexical warm median / p95 | .179 / 1.148 ms | .159 / 1.059 ms |
+| Expanded MiniLM warm cached median / p95 | 25.13 / 38.50 ms | 26.26 / 41.77 ms |
+| Expanded MiniLM cold start plus first match | 26.21 s | 18.88 s |
+| Windows peak process working set after expanded run | 507.9 MiB | 505.5 MiB |
+
+These are local timings with 123 timed calls per expanded phase. The dense model and its revision are identical. The safetensors file is 86.7 MiB. The measured cache contains 22 job chunks, about 44.3 KiB estimated, with a process limit of 2,048 entries and 8 MiB estimated. Cache-warm and cache-cold scores and evidence agreed. The two AI Services engines produced identical evidence on every challenge profile. Further model evaluation and training are postponed. Ranking ablations and fusion remain experimental.
+
+### Integration findings and reproduction
+
+- The isolated latest backend reproduced **46/46** direct evidence on the extension with **46/46** correctness against the annotations. Across the expanded set, agreement was **95/104**, with AI Services exact on 104/104 and backend direct credit correct on 95/104. The independent challenge gave **68/72** direct agreement, AI exact on 72/72 and backend direct credit correct on 68/72. There were zero shared direct-credit errors observed on those fixtures. [Exact disagreement report](backend-evidence-regression.md)
+- The latest backend ATS still increments the impact count for an undated 12-year claim and misses an explicit 24-patient workload. It handles the financial impact, software metadata and percentage controls. [ATS handoff](ats-recommendation-review.md)
+- Full AI Services pytest passed 193 tests. The selected latest-backend export passed 82. Eight focused cross-runtime and IDE B5 tests passed, with one security timing test deselected from that focused comparison. The two ATS handoff tests passed. The offline pinned-model smoke test returned `sentence_embedding`. A deliberately empty cache returned deterministic `fallback` twice with identical scores and evidence. Ruff, Python compilation and Git whitespace checks passed.
+- Integration still needs owner review of expanded evidence disagreements, the candidate required-coverage label, and the ATS findings. Existing raw extraction misses include Airflow, Kafka and Machine Learning. Rule-based attribution and ambiguous PDF layouts remain bounded capabilities. Hosted CI and CodeQL closure were outside the verified local checkpoint.
+- From AI Services run `python -m pytest -q` and `python smoke_test_embedding.py` with offline settings. The existing challenge runner takes no flag for the original set, `--expanded` for 41 profiles, and `--split development` or `--split held_out` for the preserved partition IDs. The latter now reports a former-holdout regression. Use `--lexical-only` when a cached model is unavailable. The 30-pair runner is `evaluate_similarity_models.py`. For the 120-pair pilot run `evaluation/scripts/evaluate_models.py` in a temporary export with its checkout-root constant adjusted to that export. Run the owned cross-runtime and ATS tests from the isolated backend with AI Services source and fixtures present.
+
+Freeze changes cover `ai-services/src/similarity/{evidence,baseline_matcher,embedding_matcher}.py`, `ai-services/src/parsers/pdf_parser.py`, the offline readiness, attribution and document tests, the existing challenge runner, the two owned backend benchmark tests, and the linked benchmark notes and README. The release review can list exact paths with `git diff --name-status d234732..HEAD`.
+
+## Historical AI5–AI12 checkpoint
+
 Baseline `d09a0c6b338ad8078863d50af4bdbbb23186dab2`. The AI5–AI11 implementation was tested at `1a7e0d2`. Baseline and final benchmark engines ran in exported trees with the same runner, fixtures, CPU flags, and cached model. The 36-profile challenge has 15 development and 21 held-out profiles partitioned by requisition. Its labels are provisional and synthetic. See the [annotation protocol and worksheet](independent-resume-evaluation.md).
 
 ## Active scoring and evidence
