@@ -179,18 +179,17 @@ class SentenceEmbeddingMatcher(BaseSimilarityEngine):
         if self._model is not None:
             return self._model
 
-        if self._load_failed:
-            raise RuntimeError(f"Embedding model initialization previously failed: {self._load_error_msg}")
-
         with self._load_lock:
             if self._model is not None:
                 return self._model
+            if self._load_failed:
+                raise RuntimeError(f"Embedding model initialization previously failed: {self._load_error_msg}")
 
             try:
                 logger.info(f"Loading embedding model '{self.model_id}' (revision: {self.model_revision}) on {self.device}...")
                 from sentence_transformers import SentenceTransformer
 
-                kwargs: dict[str, Any] = {"device": self.device}
+                kwargs: dict[str, Any] = {"device": self.device, "local_files_only": True}
                 if self.cache_dir:
                     kwargs["cache_folder"] = self.cache_dir
                 if self.model_revision:
@@ -199,8 +198,6 @@ class SentenceEmbeddingMatcher(BaseSimilarityEngine):
                 model = SentenceTransformer(self.model_id, **kwargs)
                 dim = getattr(model, "get_embedding_dimension", lambda: self.DEFAULT_DIMENSIONS)()
                 self.vector_dimensions = int(dim)
-                self._model = model
-
                 # Cache tokenizer from model if present
                 if hasattr(model, "tokenizer") and model.tokenizer is not None:
                     self._tokenizer = model.tokenizer
@@ -209,12 +206,13 @@ class SentenceEmbeddingMatcher(BaseSimilarityEngine):
                     except Exception:
                         pass
 
+                self._model = model
                 logger.info(f"Model '{self.model_id}' loaded successfully. Vector dim: {self.vector_dimensions}")
-                return self._model
+                return model
             except Exception as exc:
                 self._load_failed = True
-                self._load_error_msg = f"{type(exc).__name__}: {exc!s}"
-                logger.error(f"Failed to load embedding model '{self.model_id}': {self._load_error_msg}")
+                self._load_error_msg = "Cached embedding model could not be initialized. Check its pinned revision and restart after preparing the cache."
+                logger.error(f"Failed to load cached embedding model '{self.model_id}': {exc!s}")
                 raise RuntimeError(self._load_error_msg) from exc
 
     def _get_tokenizer(self) -> Any:
@@ -236,7 +234,7 @@ class SentenceEmbeddingMatcher(BaseSimilarityEngine):
 
             try:
                 from transformers import AutoTokenizer
-                kwargs: dict[str, Any] = {}
+                kwargs: dict[str, Any] = {"local_files_only": True}
                 if self.cache_dir:
                     kwargs["cache_dir"] = self.cache_dir
                 if self.model_revision:
