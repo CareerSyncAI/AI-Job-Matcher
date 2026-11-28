@@ -24,6 +24,7 @@ from unittest.mock import Mock, patch
 SERVICE_ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = SERVICE_ROOT / "fixtures" / "evaluation" / "challenge_benchmark.json"
 EXPANDED_FIXTURE = FIXTURE.with_name("cross_domain_challenge.json")
+INDEPENDENT_FIXTURE = FIXTURE.with_name("independent_resume_challenge.json")
 
 if __name__ == "__main__":
     sys.path.insert(0, str(SERVICE_ROOT))
@@ -43,6 +44,11 @@ def load_groups(*, expanded: bool = False) -> list[dict[str, Any]]:
     return groups
 
 
+def load_independent_groups(split: str) -> list[dict[str, Any]]:
+    groups = json.loads(INDEPENDENT_FIXTURE.read_text(encoding="utf-8"))["groups"]
+    return [group for group in groups if group["split"] == split]
+
+
 def precision_recall_f1(tp: int, fp: int, fn: int) -> dict[str, float | None]:
     return {
         "precision": round(tp / (tp + fp), 4) if tp + fp else None,
@@ -51,16 +57,36 @@ def precision_recall_f1(tp: int, fp: int, fn: int) -> dict[str, float | None]:
     }
 
 
-def extraction_metrics() -> dict[str, Any]:
-    fixture = json.loads(EXPANDED_FIXTURE.read_text(encoding="utf-8"))
+def extraction_metrics(groups: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    if groups is None:
+        fixture = json.loads(EXPANDED_FIXTURE.read_text(encoding="utf-8"))
+    else:
+        skill_cases = []
+        tenure_cases = []
+        for group in groups:
+            for case in group["cases"]:
+                skill_cases.append({
+                    "id": case["id"], "text": case["resume_text"], "expected": case["expected_skills"],
+                    "scope": set(case["expected_evidence"]),
+                    "expected_sections": set(case["candidate_profile"]["sections"]),
+                })
+                tenure_cases.append({
+                    "id": case["id"], "text": case["resume_text"], "expected_months": case["expected_months"],
+                })
+        fixture = {"skill_extraction": skill_cases, "tenure_extraction": tenure_cases}
     detector = SectionDetector()
     skills = SkillExtractor()
     experience = ExperienceExtractor()
     counts: Counter[str] = Counter(true_positives=0, false_positives=0, false_negatives=0)
     skill_errors = []
+    section_errors = []
     for case in fixture["skill_extraction"]:
         sections = detector.split_sections(case["text"])
         actual = {item["canonical_name"] for item in skills.extract_from_sections(sections)}
+        if "scope" in case:
+            actual &= case["scope"]
+            if missing_sections := case["expected_sections"] - sections.keys():
+                section_errors.append({"id": case["id"], "missing": sorted(missing_sections)})
         expected = set(case["expected"])
         extra, missing = actual - expected, expected - actual
         counts.update(true_positives=len(actual & expected), false_positives=len(extra), false_negatives=len(missing))
@@ -73,7 +99,7 @@ def extraction_metrics() -> dict[str, Any]:
         months = experience.extract(case["text"])["total_experience_months"]
         if months != case["expected_months"]:
             tenure_errors.append({"id": case["id"], "actual_months": months, "expected_months": case["expected_months"]})
-    return {
+    report = {
         "skills": {
             "cases": len(fixture["skill_extraction"]),
             **counts,
@@ -87,6 +113,12 @@ def extraction_metrics() -> dict[str, Any]:
             "mismatches": tenure_errors,
         },
     }
+    if groups is not None:
+        report["section_attribution"] = {
+            "cases": len(fixture["skill_extraction"]),
+            "mismatches": section_errors,
+        }
+    return report
 
 
 def run_groups(
@@ -320,7 +352,9 @@ def failure_probes(
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repeats", type=int, default=3, help="Warm timing rounds per engine")
-    parser.add_argument("--expanded", action="store_true", help="Include cross-domain and extraction cases")
+    datasets = parser.add_mutually_exclusive_group()
+    datasets.add_argument("--expanded", action="store_true", help="Include cross-domain and extraction cases")
+    datasets.add_argument("--split", choices=("development", "held_out"), help="Evaluate the separate resume challenge")
     args = parser.parse_args()
     if args.repeats < 1:
         parser.error("--repeats must be at least 1")
@@ -328,7 +362,7 @@ def main() -> None:
     os.environ.setdefault("HF_HUB_OFFLINE", "1")
     os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
 
-    groups = load_groups(expanded=args.expanded)
+    groups = load_independent_groups(args.split) if args.split else load_groups(expanded=args.expanded)
     first_job = groups[0]["job_requisition"]
     first_profile = groups[0]["cases"][0]["candidate_profile"]
 
@@ -384,7 +418,7 @@ def main() -> None:
     }
 
     report = {
-        "dataset": "synthetic_regression",
+        "dataset": f"provisional_synthetic_{args.split}" if args.split else "synthetic_regression",
         "environment": {
             "python": platform.python_version(),
             "platform": platform.platform(),
@@ -418,7 +452,9 @@ def main() -> None:
         "evidence_parity": parity,
         "failure_probes": failure_probes(groups, baseline_outputs),
     }
-    if args.expanded:
+    if args.split:
+        report["extraction"] = extraction_metrics(groups)
+    elif args.expanded:
         report["extraction"] = extraction_metrics()
     print(json.dumps(report, indent=2))
 
