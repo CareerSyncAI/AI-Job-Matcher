@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useRef, useEffect, useCallback } from "react";
+import Link from "next/link";
 import api, { getApiErrorMessage } from "@/lib/api";
 import { useTheme } from "@/lib/theme";
 import { useAuth } from "@/lib/auth";
@@ -93,6 +94,7 @@ export default function ResumePage() {
   // Resume List Loading & Error State
   const [isLoadingResume, setIsLoadingResume] = useState(true);
   const [resumeListError, setResumeListError] = useState<string | null>(null);
+  const [resumesList, setResumesList] = useState<ResumeRecordSummary[]>([]);
 
   // Backend-Driven Analysis Pipeline State (managed by ResumeStudioLifecycleController)
   const [lifecycle, setLifecycle] = useState<ResumeStudioLifecycleSnapshot>({
@@ -130,16 +132,24 @@ export default function ResumePage() {
     void controllerRef.current?.recoverLatestStatus();
   }, []);
 
+  const handleSelectResume = useCallback(async (record: ResumeRecordSummary) => {
+    setStatusMsg(null);
+    await controllerRef.current?.applyResumeRecord(record);
+  }, []);
+
   const fetchActiveResume = useCallback(async () => {
     setIsLoadingResume(true);
     setResumeListError(null);
     controllerRef.current?.setLoading();
     try {
       const res = await api.get("/profile/resumes");
-      if (Array.isArray(res.data) && res.data.length > 0) {
-        await controllerRef.current?.applyResumeRecord(
-          res.data[0] as ResumeRecordSummary
-        );
+      const list = Array.isArray(res.data) ? (res.data as ResumeRecordSummary[]) : [];
+      setResumesList(list);
+
+      if (list.length > 0) {
+        // Prefer completed resume, or latest uploaded
+        const preferred = list.find((r) => r.processing_status === "completed") || list[0];
+        await controllerRef.current?.applyResumeRecord(preferred);
       } else if (Array.isArray(res.data)) {
         await controllerRef.current?.applyResumeRecord(null);
       } else {
@@ -230,10 +240,12 @@ export default function ResumePage() {
       try {
         const res = await api.get("/profile/resumes");
         if (!isMounted) return;
-        if (Array.isArray(res.data) && res.data.length > 0) {
-          await controller.applyResumeRecord(
-            res.data[0] as ResumeRecordSummary
-          );
+        const list = Array.isArray(res.data) ? (res.data as ResumeRecordSummary[]) : [];
+        setResumesList(list);
+
+        if (list.length > 0) {
+          const preferred = list.find((r) => r.processing_status === "completed") || list[0];
+          await controller.applyResumeRecord(preferred);
         } else if (Array.isArray(res.data)) {
           await controller.applyResumeRecord(null);
         } else {
@@ -307,6 +319,9 @@ export default function ResumePage() {
       });
 
       const uploadedRecord = (res.data || null) as ResumeRecordSummary | null;
+      if (uploadedRecord) {
+        setResumesList((prev) => [uploadedRecord, ...prev.filter((r) => r.id !== uploadedRecord.id)]);
+      }
       await controllerRef.current?.applyResumeRecord(uploadedRecord);
 
       if (uploadedRecord && derivePhaseFromResumeRecord(uploadedRecord) === "ready_for_analysis") {
@@ -379,29 +394,39 @@ export default function ResumePage() {
                 Upload and validate your CV, explicitly run backend AI analysis, and review grounded ATS compatibility and extracted skills.
               </p>
             </div>
-            <span
-              className={`px-3 py-1.5 rounded-xl text-xs font-semibold self-start sm:self-center border ${
-                isDemoPreview
-                  ? "bg-amber-500/10 text-amber-500 border-amber-500/20"
+
+            <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
+              <span
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold border ${
+                  isDemoPreview
+                    ? "bg-amber-500/10 text-amber-500 border-amber-500/20"
+                    : isLoadingResume
+                    ? "bg-slate-500/10 text-slate-400 border-slate-500/20"
+                    : resumeListError
+                    ? "bg-rose-500/10 text-rose-500 border-rose-500/20"
+                    : uploadedResumeId
+                    ? "bg-emerald-500/10 text-emerald-500 border-emerald-500/20"
+                    : "bg-slate-500/10 text-slate-400 border-slate-500/20"
+                }`}
+              >
+                {isDemoPreview
+                  ? "Demo Preview (Static Fixture)"
                   : isLoadingResume
-                  ? "bg-slate-500/10 text-slate-400 border-slate-500/20"
+                  ? "Loading Status..."
                   : resumeListError
-                  ? "bg-rose-500/10 text-rose-500 border-rose-500/20"
+                  ? "Connection / Server Error"
                   : uploadedResumeId
-                  ? "bg-emerald-500/10 text-emerald-500 border-emerald-500/20"
-                  : "bg-slate-500/10 text-slate-400 border-slate-500/20"
-              }`}
-            >
-              {isDemoPreview
-                ? "Demo Preview (Static Fixture)"
-                : isLoadingResume
-                ? "Loading Status..."
-                : resumeListError
-                ? "Connection / Server Error"
-                : uploadedResumeId
-                ? "✓ Active Resume on File"
-                : "No Resume Uploaded"}
-            </span>
+                  ? "✓ Active Resume on File"
+                  : "No Resume Uploaded"}
+              </span>
+
+              <Link
+                href="/dashboard/jobs"
+                className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-500 text-slate-950 hover:bg-emerald-400 transition"
+              >
+                Find Jobs →
+              </Link>
+            </div>
           </div>
         </div>
 
@@ -464,12 +489,91 @@ export default function ResumePage() {
           </div>
         )}
 
+        {/* Multiple Resumes Archive & Active Selection */}
+        {resumesList.length > 1 && (
+          <div
+            className={`p-5 rounded-2xl border space-y-3 ${
+              isDark ? "bg-slate-900/60 border-slate-800" : "bg-white border-slate-200 shadow-xs"
+            }`}
+          >
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-bold">Uploaded Resumes Archive</h3>
+                <p className={`text-xs ${isDark ? "text-slate-400" : "text-slate-600"}`}>
+                  You have {resumesList.length} resumes on file. Choose which resume is active for ATS analysis and applications.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white transition cursor-pointer"
+              >
+                + Upload New
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 pt-1">
+              {resumesList.map((r, idx) => {
+                const isActive = r.id === uploadedResumeId;
+                const sizeKb = r.byte_size ? Math.round(r.byte_size / 1024) : 0;
+                const uploadDate = r.uploaded_at ? new Date(r.uploaded_at).toLocaleDateString() : "Recent";
+
+                return (
+                  <div
+                    key={r.id}
+                    className={`p-3.5 rounded-xl border transition flex flex-col justify-between gap-2 ${
+                      isActive
+                        ? isDark
+                          ? "bg-emerald-950/30 border-emerald-500/50 ring-1 ring-emerald-500/30"
+                          : "bg-emerald-50 border-emerald-300 ring-1 ring-emerald-400"
+                        : isDark
+                        ? "bg-slate-950/60 border-slate-800 hover:border-slate-700"
+                        : "bg-slate-50 border-slate-200 hover:border-slate-300"
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-xs font-mono">
+                          Resume #{resumesList.length - idx}
+                        </span>
+                        {isActive ? (
+                          <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+                            Active
+                          </span>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded text-[10px] font-medium bg-slate-800 text-slate-400">
+                            {r.processing_status}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-slate-400 mt-1">
+                        {r.mime_type?.includes("pdf") ? "PDF Document" : "Word Document"} • {sizeKb} KB
+                      </p>
+                      <p className="text-[10px] text-slate-500">Uploaded: {uploadDate}</p>
+                    </div>
+
+                    {!isActive && (
+                      <button
+                        type="button"
+                        onClick={() => void handleSelectResume(r)}
+                        className="w-full mt-2 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 transition cursor-pointer"
+                      >
+                        Set as Active
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* Hidden native file input */}
         <input
           ref={fileInputRef}
           type="file"
           accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-          onChange={handleFileChange}
+          onChange={(e) => void handleFileChange(e)}
           disabled={isUploading}
           className="hidden"
           aria-label="Upload resume file"
@@ -519,7 +623,7 @@ export default function ResumePage() {
                 ? `Uploading Resume (${uploadPercent}%)`
                 : "Uploading Resume to Backend..."
               : uploadedResumeId
-              ? "Click or press Enter to replace your active resume (PDF, DOCX)"
+              ? "Click or press Enter to upload or replace active resume (PDF, DOCX)"
               : "Click or press Enter to upload your resume (PDF or DOCX)"}
           </h3>
           <p className={`text-xs mt-1.5 ${isDark ? "text-slate-400" : "text-slate-500"}`}>
