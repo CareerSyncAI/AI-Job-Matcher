@@ -586,9 +586,10 @@ _LEARNING_ONLY_RE = re.compile(
 )
 
 _THIRD_PARTY_RE = re.compile(
-    r"\b(?:collaborated\s+with|worked\s+(?:with|alongside)\s+(?:a|an|the)?\s*(?:team|engineers?|developers?)|"
-    r"managed\s+(?:a\s+)?(?:team|engineers?|developers?)\s+(?:who|that)\s+used|"
-    r"mentored\s+by|reported\s+to|assisted\s+(?:a|an|the)\s+(?:team|developer|engineer)|"
+    r"\b(?:collaborated\s+with|"
+    r"worked\s+(?:with|alongside)(?:\s+(?:a|an|the))?\s+(?:team|engineers?|developers?)|"
+    r"managed(?:\s+a)?\s+(?:team|engineers?|developers?)\s+(?:who|that)\s+used|"
+    r"mentored\s+by|reported\s+to|assisted(?:\s+(?:a|an|the))?\s+(?:team|developers?|engineers?)|"
     r"(?:engineers?|developers?|team|staff)\s+(?:at|from)\s+(?:another|a|an|the)\s+(?:vendor|company|organization|agency|partner|client)|"
     r"(?:another|third[- ]party|external)\s+(?:vendor|contractor|partner)\b|"
     r"by\s+(?:my|our|the|another)\s+(?:employer|team|company|client|manager|colleague|vendor))\b",
