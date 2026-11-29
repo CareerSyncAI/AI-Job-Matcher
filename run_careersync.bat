@@ -42,6 +42,9 @@ echo [INFO] Project Directory : %PROJECT_DIR%
 if not exist "%PROJECT_DIR%\career-sync-storage\uploads" (
     mkdir "%PROJECT_DIR%\career-sync-storage\uploads" >nul 2>nul
 )
+if not exist "%PROJECT_DIR%\..\career-sync-storage\uploads" (
+    mkdir "%PROJECT_DIR%\..\career-sync-storage\uploads" >nul 2>nul
+)
 
 :: Verify launcher scripts exist
 set "LAUNCHER_DIR=%PROJECT_DIR%\scripts\launcher"
@@ -73,7 +76,7 @@ echo [INFO] Node.js / npm     : Detected
 
 :: 3. Clean up any existing stale processes on ports 8000, 8001, and 3000
 echo [INFO] Freeing ports 8000, 8001, and 3000 from previous sessions...
-powershell -NoProfile -Command "Get-NetTCPConnection -LocalPort 8000,8001,3000 -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }" >nul 2>nul
+powershell -NoProfile -Command "Get-NetTCPConnection -LocalPort 8000,8001,3000 -State Listen -ErrorAction SilentlyContinue | Where-Object { $_.OwningProcess -gt 4 } | Select-Object -ExpandProperty OwningProcess -Unique | ForEach-Object { Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue }" >nul 2>nul
 
 :: 4. Launch Services in separate dedicated console windows
 echo.
@@ -133,7 +136,7 @@ goto LOOP_MENU
 :SHUTDOWN
 echo.
 echo [INFO] Shutting down CareerSync AI services...
-powershell -NoProfile -Command "Get-NetTCPConnection -LocalPort 8000,8001,3000 -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }" >nul 2>nul
+powershell -NoProfile -Command "Get-NetTCPConnection -LocalPort 8000,8001,3000 -State Listen -ErrorAction SilentlyContinue | Where-Object { $_.OwningProcess -gt 4 } | Select-Object -ExpandProperty OwningProcess -Unique | ForEach-Object { Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue }" >nul 2>nul
 echo [INFO] All services stopped.
 ping -n 3 127.0.0.1 >nul
 exit /b 0

@@ -27,8 +27,16 @@ if not exist "node_modules\" (
     call npm install
 )
 
+:: Ensure NEXT_PUBLIC_API_URL and PORT are set if not defined
+if not defined NEXT_PUBLIC_API_URL (
+    set "NEXT_PUBLIC_API_URL=http://localhost:8000/api/v1"
+)
+if not defined PORT (
+    set "PORT=3000"
+)
+
 echo [INFO] Starting Next.js development server on http://localhost:3000 ...
-call npm run dev
+call npm run dev -- -p 3000
 
 if %errorlevel% neq 0 (
     echo.

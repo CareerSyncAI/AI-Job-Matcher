@@ -18,8 +18,25 @@ if exist ".venv\Scripts\activate.bat" (
 ) else if exist "..\backend\.venv\Scripts\activate.bat" (
     echo [INFO] Using backend virtual environment [.venv]...
     call ..\backend\.venv\Scripts\activate.bat
+) else if exist "..\..\..\AI-Job-Matcher\ai-services\.venv\Scripts\activate.bat" (
+    echo [INFO] Using AI virtual environment from workspace...
+    call "..\..\..\AI-Job-Matcher\ai-services\.venv\Scripts\activate.bat"
+) else if exist "..\..\..\AI-Job-Matcher\backend\.venv\Scripts\activate.bat" (
+    echo [INFO] Using backend virtual environment from workspace...
+    call "..\..\..\AI-Job-Matcher\backend\.venv\Scripts\activate.bat"
+) else if exist "%USERPROFILE%\Desktop\SGP 5TH Sem\AI-Job-Matcher\ai-services\.venv\Scripts\activate.bat" (
+    echo [INFO] Using desktop AI virtual environment...
+    call "%USERPROFILE%\Desktop\SGP 5TH Sem\AI-Job-Matcher\ai-services\.venv\Scripts\activate.bat"
+) else if exist "C:\Users\Hit\Desktop\SGP 5TH Sem\AI-Job-Matcher\ai-services\.venv\Scripts\activate.bat" (
+    echo [INFO] Using default AI virtual environment...
+    call "C:\Users\Hit\Desktop\SGP 5TH Sem\AI-Job-Matcher\ai-services\.venv\Scripts\activate.bat"
 ) else (
     echo [WARNING] No .venv found, using active Python environment.
+)
+
+:: Ensure default API key is set if not already defined
+if not defined AI_SERVICE_API_KEY (
+    set "AI_SERVICE_API_KEY=careersync-internal-ai-service-key-dev"
 )
 
 :: Verify python and uvicorn
