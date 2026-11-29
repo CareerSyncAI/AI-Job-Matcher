@@ -232,6 +232,7 @@ class BaseEvaluationEngine(ABC):
         candidate: CandidateProfile,
         resume: Resume | None,
         weights: Weights,
+        precomputed_candidate_data: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Produce deterministic/explainable scoring factors and evidence items."""
         pass
@@ -259,35 +260,49 @@ class DeterministicEvaluationEngine(BaseEvaluationEngine):
         candidate: CandidateProfile,
         resume: Resume | None,
         weights: Weights,
+        precomputed_candidate_data: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         weights.validate()
 
         resume_text = (resume.extracted_text or "") if resume else ""
 
-        # 1. Extract supported and unsupported skill mentions from resume text using full taxonomy
-        skill_evidence = taxonomy.extract_skill_evidence_from_text(resume_text)
-        extracted_from_resume = skill_evidence["supported"]
-        detected_skills_map = {s["canonical_name"].casefold(): s for s in extracted_from_resume}
-        unsupported_skills_map = {s["canonical_name"].casefold(): s for s in skill_evidence["unsupported"]}
+        if precomputed_candidate_data is not None:
+            detected_skills_map = precomputed_candidate_data["detected_skills_map"]
+            unsupported_skills_map = precomputed_candidate_data["unsupported_skills_map"]
+            all_candidate_skills = precomputed_candidate_data["all_candidate_skills"]
+            candidate_years_raw = precomputed_candidate_data.get("candidate_years_raw", candidate.total_experience_years)
+            candidate_degree = precomputed_candidate_data.get("candidate_degree")
+            candidate_corpus = precomputed_candidate_data.get("candidate_corpus")
+        else:
+            # 1. Extract supported and unsupported skill mentions from resume text using full taxonomy
+            skill_evidence = taxonomy.extract_skill_evidence_from_text(resume_text)
+            extracted_from_resume = skill_evidence["supported"]
+            detected_skills_map = {s["canonical_name"].casefold(): s for s in extracted_from_resume}
+            unsupported_skills_map = {s["canonical_name"].casefold(): s for s in skill_evidence["unsupported"]}
 
-        # Also pull explicit skills declared in candidate profile
-        candidate_declared_skills: set[str] = set()
-        if candidate.education and isinstance(candidate.education, dict):
-            raw_skills = candidate.education.get("skills")
-            if isinstance(raw_skills, (list, tuple, set)):
-                for s in raw_skills:
-                    if isinstance(s, str):
-                        canon = taxonomy.normalize(s) or s
-                        candidate_declared_skills.add(canon.casefold())
+            # Also pull explicit skills declared in candidate profile
+            candidate_declared_skills: set[str] = set()
+            if candidate.education and isinstance(candidate.education, dict):
+                raw_skills = candidate.education.get("skills")
+                if isinstance(raw_skills, (list, tuple, set)):
+                    for s in raw_skills:
+                        if isinstance(s, str):
+                            canon = taxonomy.normalize(s) or s
+                            candidate_declared_skills.add(canon.casefold())
 
-        # Declared skills cannot override an explicit unsupported/negated mention in the resume
-        valid_declared_skills: set[str] = set()
-        for s in candidate_declared_skills:
-            if s not in unsupported_skills_map:
-                valid_declared_skills.add(s)
+            # Declared skills cannot override an explicit unsupported/negated mention in the resume
+            valid_declared_skills: set[str] = set()
+            for s in candidate_declared_skills:
+                if s not in unsupported_skills_map:
+                    valid_declared_skills.add(s)
 
-        # Combine all candidate competencies (demonstrated supported skills + uncontradicted declared skills)
-        all_candidate_skills = set(detected_skills_map.keys()).union(valid_declared_skills)
+            # Combine all candidate competencies (demonstrated supported skills + uncontradicted declared skills)
+            all_candidate_skills = set(detected_skills_map.keys()).union(valid_declared_skills)
+            candidate_years_raw = candidate.total_experience_years
+            candidate_degree = None
+            if candidate.education and isinstance(candidate.education, dict):
+                candidate_degree = candidate.education.get("degree")
+            candidate_corpus = None
 
         evaluated_requirements: list[EvaluatedRequirement] = []
         evaluated_skills_records: list[dict[str, Any]] = []
@@ -484,7 +499,8 @@ class DeterministicEvaluationEngine(BaseEvaluationEngine):
             skills_score = 100.0
 
         # 2. Experience Score (truthful unknown handling)
-        candidate_years_raw = candidate.total_experience_years
+        if candidate_years_raw is None:
+            candidate_years_raw = candidate.total_experience_years
         required_years = float(job.experience_min_years or 0.0)
 
         if candidate_years_raw is None:
@@ -527,8 +543,7 @@ class DeterministicEvaluationEngine(BaseEvaluationEngine):
         })
 
         # 3. Education Score (no invented "Bachelor" default)
-        candidate_degree = None
-        if candidate.education and isinstance(candidate.education, dict):
+        if candidate_degree is None and candidate.education and isinstance(candidate.education, dict):
             candidate_degree = candidate.education.get("degree")
 
         required_degree = job.education_required or "Any"
@@ -564,7 +579,8 @@ class DeterministicEvaluationEngine(BaseEvaluationEngine):
         })
 
         # 4. Semantic Similarity Score (using Sublinear TF Cosine Matcher)
-        candidate_corpus = f"{candidate.name or ''} {candidate.headline or ''} {resume_text} {' '.join(all_candidate_skills)}"
+        if candidate_corpus is None:
+            candidate_corpus = f"{candidate.name or ''} {candidate.headline or ''} {resume_text} {' '.join(all_candidate_skills)}"
         job_corpus = f"{job.title} {job.description} {' '.join(s.name for s in job.skills)}"
 
         semantic_result = self.semantic_matcher.match(

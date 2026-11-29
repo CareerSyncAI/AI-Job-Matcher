@@ -22,6 +22,7 @@ from app.models.entities import (
     User,
 )
 from app.models.enums import (
+    ApplicationStatus,
     AttentionReason,
     EvaluationStatus,
     JobStatus,
@@ -78,6 +79,19 @@ def _candidate_for_user(db: Session, user: User) -> CandidateProfile:
 
 
 def _application_response(application: Application) -> ApplicationResponse:
+    job_title = None
+    company_name = None
+    location = None
+    is_job_closed = None
+
+    if application.job is not None:
+        job = application.job
+        job_title = job.title
+        location = job.location
+        is_job_closed = (job.status == JobStatus.CLOSED)
+        if job.recruiter is not None:
+            company_name = job.recruiter.organization_name
+
     return ApplicationResponse(
         id=application.id,
         job_id=application.job_id,
@@ -86,6 +100,10 @@ def _application_response(application: Application) -> ApplicationResponse:
         status=application.status,
         applied_at=application.applied_at,
         status_history=application.status_history,
+        job_title=job_title,
+        company_name=company_name,
+        location=location,
+        is_job_closed=is_job_closed,
     )
 
 
@@ -127,8 +145,13 @@ def apply_to_job(
             detail=f"Resume processing failed ({resume.needs_attention_reason.value if resume.needs_attention_reason else 'needs attention'}). Please re-upload a readable resume before applying.",
         )
     job = db.get(Job, job_id)
-    if not job or job.status is not JobStatus.OPEN:
+    if not job:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found.")
+    if job.status is not JobStatus.OPEN:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Job is closed for applications.",
+        )
     existing = db.query(Application).filter(Application.job_id == job_id, Application.candidate_id == candidate.id).one_or_none()
     if existing:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="An application already exists for this job.")
@@ -424,9 +447,65 @@ def list_my_applications(
 ) -> list[ApplicationResponse]:
     candidate = _candidate_for_user(db, current_user)
     applications = (
-        db.query(Application).filter(Application.candidate_id == candidate.id).order_by(Application.applied_at.desc()).all()
+        db.query(Application)
+        .options(
+            selectinload(Application.status_history),
+            selectinload(Application.job).selectinload(Job.recruiter),
+        )
+        .filter(Application.candidate_id == candidate.id)
+        .order_by(Application.applied_at.desc())
+        .all()
     )
     return [_application_response(application) for application in applications]
+
+
+@router.post("/applications/{application_id}/withdraw", response_model=ApplicationResponse)
+def withdraw_application(
+    application_id: UUID,
+    request: Request,
+    current_user: User = Depends(require_roles(UserRole.CANDIDATE)),
+    db: Session = Depends(get_db),
+) -> ApplicationResponse:
+    candidate = _candidate_for_user(db, current_user)
+    application = (
+        db.query(Application)
+        .options(
+            selectinload(Application.status_history),
+            selectinload(Application.job).selectinload(Job.recruiter),
+        )
+        .filter(Application.id == application_id, Application.candidate_id == candidate.id)
+        .with_for_update()
+        .one_or_none()
+    )
+    if not application:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Application not found.")
+
+    if not can_transition_application_status(application.status, ApplicationStatus.WITHDRAWN):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Cannot withdraw application with status '{application.status.value}'.",
+        )
+
+    previous_status = application.status
+    record_application_status_change(
+        db,
+        application,
+        from_status=previous_status,
+        to_status=ApplicationStatus.WITHDRAWN,
+        changed_by_user_id=current_user.id,
+    )
+    record_audit_event(
+        db,
+        action="application_withdrawn",
+        resource_type="application",
+        actor_user_id=current_user.id,
+        resource_id=application.id,
+        request_id=getattr(request.state, "request_id", None),
+        metadata={"from_status": previous_status.value, "to_status": ApplicationStatus.WITHDRAWN.value},
+    )
+    db.commit()
+    db.refresh(application)
+    return _application_response(application)
 
 
 @router.get(

@@ -24,6 +24,7 @@ class ApplicationStatus(StrEnum):
     INTERVIEWING = "interviewing"
     OFFERED = "offered"
     HIRED = "hired"
+    WITHDRAWN = "withdrawn"
 
 
 class ProcessingStatus(StrEnum):

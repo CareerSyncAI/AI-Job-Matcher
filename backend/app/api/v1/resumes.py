@@ -609,6 +609,7 @@ def get_resume(
 @download_router.delete("/{resume_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_resume(
     resume_id: UUID,
+    request: Request,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> Response:
@@ -667,9 +668,20 @@ def delete_resume(
         )
 
     storage_key = resume.storage_key
+    resume_id_val = resume.id
+    filename_val = resume.original_filename
 
     # Clean up associated analysis runs and remove resume record first
     db.query(ResumeAnalysisRun).filter(ResumeAnalysisRun.resume_id == resume_id).delete(synchronize_session=False)
+    record_audit_event(
+        db,
+        action="resume_deleted",
+        resource_type="resume",
+        actor_user_id=current_user.id,
+        resource_id=resume_id_val,
+        request_id=getattr(request.state, "request_id", None) if hasattr(request, "state") else None,
+        metadata={"filename": filename_val},
+    )
     db.delete(resume)
     db.commit()
 

@@ -178,12 +178,50 @@ def get_recommended_jobs(
 
     from app.services.evaluation import DeterministicEvaluationEngine
     from app.services.scoring import Weights
+    from app.services.taxonomy import taxonomy
 
     engine = DeterministicEvaluationEngine()
     weights = Weights(50, 30, 10, 10)
+
+    # Precompute candidate data once for all job evaluations (B22 optimization)
+    resume_text = selected_resume.extracted_text or ""
+    skill_evidence = taxonomy.extract_skill_evidence_from_text(resume_text)
+    detected_skills_map = {s["canonical_name"].casefold(): s for s in skill_evidence["supported"]}
+    unsupported_skills_map = {s["canonical_name"].casefold(): s for s in skill_evidence["unsupported"]}
+
+    candidate_declared_skills: set[str] = set()
+    candidate_degree: str | None = None
+    if candidate.education and isinstance(candidate.education, dict):
+        candidate_degree = candidate.education.get("degree")
+        raw_skills = candidate.education.get("skills")
+        if isinstance(raw_skills, (list, tuple, set)):
+            for s in raw_skills:
+                if isinstance(s, str):
+                    canon = taxonomy.normalize(s) or s
+                    candidate_declared_skills.add(canon.casefold())
+
+    valid_declared_skills = {s for s in candidate_declared_skills if s not in unsupported_skills_map}
+    all_candidate_skills = set(detected_skills_map.keys()).union(valid_declared_skills)
+    candidate_corpus = f"{candidate.name or ''} {candidate.headline or ''} {resume_text} {' '.join(all_candidate_skills)}"
+
+    precomputed = {
+        "detected_skills_map": detected_skills_map,
+        "unsupported_skills_map": unsupported_skills_map,
+        "all_candidate_skills": all_candidate_skills,
+        "candidate_years_raw": candidate.total_experience_years,
+        "candidate_degree": candidate_degree,
+        "candidate_corpus": candidate_corpus,
+    }
+
     scored_jobs: list[tuple[float, Job]] = []
     for job in open_jobs:
-        actual = engine.evaluate(job=job, candidate=candidate, resume=selected_resume, weights=weights)
+        actual = engine.evaluate(
+            job=job,
+            candidate=candidate,
+            resume=selected_resume,
+            weights=weights,
+            precomputed_candidate_data=precomputed,
+        )
         score = float(actual.get("overall_score") or 0.0)
         scored_jobs.append((score, job))
 
