@@ -4,6 +4,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
+import pytest
 
 from src.similarity.embedding_matcher import (
     SentenceEmbeddingMatcher,
@@ -32,6 +33,30 @@ def _matcher(model: CountingModel) -> SentenceEmbeddingMatcher:
     matcher._model = model
     matcher.vector_dimensions = 2
     return matcher
+
+
+def test_repeated_candidate_windows_keep_their_weight_without_reencoding(monkeypatch):
+    class WindowModel(CountingModel):
+        def encode(self, texts, **kwargs):
+            self.calls.append(list(texts))
+            return np.array([[0, 1] if "different" in text else [1, 0] for text in texts])
+
+    model = WindowModel()
+    matcher = _matcher(model)
+    monkeypatch.setattr(matcher, "_get_tokenizer", lambda: None)
+    monkeypatch.setattr(matcher, "MAX_TOKENS_PER_CHUNK", 6)
+    monkeypatch.setattr(matcher, "OVERLAP_TOKENS", 2)
+    candidate = {"sections": {"experience": "repeat " * 9 + "different"}}
+    job = {"title": "Analyst"}
+    chunks, _, _ = matcher._chunk_candidate_profile(candidate)
+    assert len(chunks) == 3 and chunks[0] == chunks[1] != chunks[2]
+
+    first = matcher.match(candidate, job)
+    second = matcher.match(candidate, job)
+    assert [model.calls[0], model.calls[2]] == [[chunks[0], chunks[2]]] * 2
+    assert len(model.calls) == 3
+    assert first.raw_similarity == second.raw_similarity == pytest.approx(0.8667)
+    assert first.diagnostics["candidate_chunks_processed"] == 3
 
 
 def test_job_embedding_cache_hits_and_misses():

@@ -284,14 +284,18 @@ class SentenceEmbeddingMatcher(BaseSimilarityEngine):
 
             pooled_sim = 0.0
             if cand_chunks and job_chunks:
-                # 2. Encode all chunks via SentenceTransformer (in memory)
+                # Encode repeated windows once and restore their positions for pooling.
+                unique_chunks = list(dict.fromkeys(cand_chunks))
                 cand_embeddings = model.encode(
-                    cand_chunks,
+                    unique_chunks,
                     convert_to_numpy=True,
                     normalize_embeddings=True,
                     show_progress_bar=False
                 )
-                cand_embeddings = _valid_embedding_matrix(cand_embeddings, len(cand_chunks))
+                cand_embeddings = _valid_embedding_matrix(cand_embeddings, len(unique_chunks))
+                if len(unique_chunks) < len(cand_chunks):
+                    positions = {chunk: index for index, chunk in enumerate(unique_chunks)}
+                    cand_embeddings = cand_embeddings[[positions[chunk] for chunk in cand_chunks]]
                 job_embeddings = self._encode_job_chunks(model, job_chunks)
 
                 # 3. Compute cosine similarity between normalized embeddings

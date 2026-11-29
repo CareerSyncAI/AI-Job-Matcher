@@ -103,6 +103,7 @@ CANONICAL_SKILLS: dict[str, tuple[str, list[str]]] = {
     "Grafana": (DOMAINS["DEVOPS"], ["grafana"]),
     
     # AI & Machine Learning
+    "Machine Learning": (DOMAINS["AIML"], ["machine learning"]),
     "PyTorch": (DOMAINS["AIML"], ["pytorch", "torch"]),
     "TensorFlow": (DOMAINS["AIML"], ["tensorflow", "tf"]),
     "Scikit-Learn": (DOMAINS["AIML"], ["scikit-learn", "sklearn", "scikit learn"]),
@@ -207,6 +208,7 @@ for canonical, (category, aliases) in CANONICAL_SKILLS.items():
 
 # Disambiguation list for short/ambiguous skill tokens that require strict word boundary or context
 AMBIGUOUS_SKILLS = {
+    "airflow": {"contexts": ["apache airflow", "dag", "dags", "orchestration", "workflows", "data pipeline", "data pipelines", "file transfers", "scheduler"]},
     "c": {"contexts": ["c/c++", "c language", "c programming", "ansi c", "embedded c", "c / c++", "c/cpp", "c, c++", "c++ / c", "pure c", "c and c++", "c & c++", "c/embedded", "languages: c", "language: c"]},
     "go": {"contexts": ["golang", "go language", "go lang", "go /", "/ go", "python, go", "go, python", "backend in go", "wrote in go", "written in go", "built in go", "services in go", "in go", "with go", "using go", "go services", "go apis", "go worker", "go microservices", "go routines", "go developer", "go backend", "languages: go", "language: go", ", go", "go,", "go |"]},
     "r": {"contexts": ["r programming", "r language", "r/python", "python/r", "r studio", "rstudio", "data science", "statistics", "statistical"]},
