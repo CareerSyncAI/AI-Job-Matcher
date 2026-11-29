@@ -11,29 +11,21 @@
 
 CareerSync AI enforces a relational-first, transactional architecture. Candidate evaluations, resume ownership, application lifecycles, and audit logs are governed by foreign key constraints, unique indexes, and cascade protections.
 
-### Execution Commands:
-```bash
-# Run migrations (upgrade to head)
-cd backend
-alembic upgrade head
-
-# Rollback migrations (downgrade to base)
-alembic downgrade base
-```
+Use the PostgreSQL 16 Compose service or a dedicated PostgreSQL database with pgvector available on the server. Revision `0001_initial_schema` enables `vector`. Apply the migration chain from `backend/` with `python -m alembic upgrade head` using the same `CAREERSYNC_DATABASE_URL` as the application. See the [local setup](../README.md#local-setup) for database health, configuration and safe demo initialization. SQLite is a disposable development option outside this PostgreSQL migration workflow.
 
 ---
 
 ## 2. Relational Schema & Tables
 
-The schema defines exactly 15 relational tables:
+The schema includes the following application tables.
 
 1. **`users`**: System principals with Argon2id password hashes and role definitions (`recruiter`, `candidate`, `admin`).
 2. **`recruiter_profiles`**: Recruiter tenant profiles, companies, and department ownership.
 3. **`candidate_profiles`**: Candidate personal data, headline, experience summary, and target titles.
-4. **`jobs`**: Requisitions with title, department, description, status (`DRAFT`, `OPEN`, `PAUSED`, `CLOSED`), and scoring weights.
+4. **`jobs`**: Requisitions with title, department, description, status (`draft`, `open`, `closed`, `archived`), and scoring weights.
 5. **`job_skills`**: Skills required or preferred for a job requisition, with importance multipliers.
 6. **`resumes`**: Ingested candidate resume documents, SHA-256 deduplication hashes, storage keys, and processing status.
-7. **`applications`**: First-class application bridge linking candidate, job, and resume with state machine statuses (`APPLIED`, `SCREENING`, `INTERVIEWING`, `OFFERED`, `REJECTED`, `WITHDRAWN`).
+7. **`applications`**: First-class application bridge linking candidate, job, and resume and its current status. The main progression runs from `new` through `under_review`, `shortlisted`, `interviewing` and `offered` to `hired`. Rejection and eligible candidate withdrawal are terminal.
 8. **`evaluation_runs`**: Immutable execution runs of candidate scoring against job requisitions with evaluation configuration fingerprints.
 9. **`match_results`**: Immutable point-in-time snapshot of candidate scores, coverage tiers, and score breakdowns.
 10. **`evaluated_skills`**: Granular breakdown of individual required and preferred skills (`MATCHED`, `TRANSFERABLE`, `GAP`, `NOT_DETECTED`).
@@ -42,6 +34,9 @@ The schema defines exactly 15 relational tables:
 13. **`audit_events`**: Append-only security and domain audit trail capturing user actions, IP addresses, and state mutations.
 14. **`refresh_sessions`**: Rotated, revocable cryptographic refresh token sessions with user-agent metadata.
 15. **`resume_embeddings`**: Vector storage table with `vector Vector(1024)` column for dense semantic vectors.
+
+16. **`resume_analysis_runs`** — Resume Studio analysis lifecycle and result payloads.
+17. **`application_status_history`** — Recorded application transitions and their actors.
 
 ---
 

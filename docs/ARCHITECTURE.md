@@ -9,8 +9,8 @@
 
 ```text
 Next.js 16 (Port 3000) ──HTTP REST──► FastAPI Backend (Port 8000) ──SQLAlchemy 2.0──► PostgreSQL 16
-(App Router, React 19)                ├── Security & Ownership Authority              ├── Relational Schema (15 Tables)
-                                       ├── Deterministic Recruiter Ranking             └── pgvector (Vector 1024; Deferred)
+(App Router, React 19)                ├── Security & Ownership Authority              ├── Relational schema
+                                       ├── Deterministic Recruiter Ranking             └── pgvector (extension installed by migrations)
                                        └── Diagnostic Adapter ──────────────────────► AI Microservice (Port 8001)
                                             (CAREERSYNC_SEMANTIC_MATCHER)              ├── Contract v1.1.0 Standard
                                                                                        ├── PDF / DOCX Document Parsers
@@ -41,10 +41,16 @@ Application (Bridge) ──► EvaluationRun (Fingerprinted) ──► Immutable
                                                                 └── Audit Event Logged
 ```
 
-### Key Domain Rules:
+### Resume analysis and matching
+
+1. A candidate uploads a PDF or DOCX to private storage, selects the active resume and starts an analysis run. The backend reuses extracted text when available or extracts the document text, runs the deterministic ATS analyzer, and stores a result or failure status. The UI polls the analysis run and displays its result for the selected resume.
+2. Candidate job recommendations use the active resume. A submitted application links a candidate, job and resume. The backend evaluates skill evidence, tenure, education and lexical relevance and stores a point-in-time match snapshot. Recruiter ordering uses required-skill coverage and deterministic scoring. The candidate view exposes the candidate's own application and evidence.
+3. The optional AI-service adapter uses cached CPU MiniLM for diagnostic similarity. The AI service falls back to deterministic TF-cosine if dense inference is unavailable and fallback is enabled. The pgvector table is reserved for future use. Image-only PDFs require a text layer or external OCR.
+
+### Key domain rules
 - **`Application` as First-Class Bridge:** Connects a candidate to a job. Recruiter uploads create application records under the job tenant without mutating the candidate's personal profile.
 - **`MatchResult` Immutability:** Match results are point-in-time immutable records. Changing job weights, updating a candidate profile, or triggering a batch re-evaluation produces a new `EvaluationRun`; historical evaluations are never overwritten in place.
-- **Verbatim Grounding:** Evidence claims must record exact character offsets into the raw extracted text. Unmentioned skills are classified as `NOT_DETECTED` rather than speculative `GAP`.
+- **Evidence grounding** — Text-backed claims retain source excerpts and offsets where available. Missing mentions, transferable evidence and uncertain qualifications require separate interpretation.
 
 ---
 
