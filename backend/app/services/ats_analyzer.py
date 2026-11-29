@@ -96,11 +96,13 @@ SECTION_HEADER_ALIASES = {
         "experience", "work experience", "professional experience", "employment history", "career history",
         "work history", "clinical experience", "relevant experience", "accounting experience",
         "professional background", "work background", "professional history", "relevant work experience",
-        "career highlights",
+        "career highlights", "campaign experience", "consulting experience", "capstone experience",
+        "clinical rotations", "rotations",
     ),
     "education": (
         "education", "academic background", "academics", "qualifications", "degrees",
         "academic training", "education and training", "educational background", "degrees and certifications",
+        "selected coursework", "coursework", "relevant coursework",
     ),
     "projects": (
         "projects", "professional projects", "personal projects", "key projects", "academic projects",
@@ -299,21 +301,48 @@ class ATSAnalyzer:
         contact_score = min(100.0, contact_score)
 
         # ── 3. Action Verbs & Impact Metrics (Weight: 20%) ──
-        words_lower = [w.lower() for w in words]
+        # Partition lines by detected section to isolate accomplishments from headings, raw skills, and education
+        lines = text.splitlines()
+        current_section: str | None = None
+        has_any_detected_section = False
+        work_or_project_lines: list[str] = []
+
+        for line in lines:
+            stripped = line.strip(" \t\r\n:：|#•*-–—")
+            if not stripped:
+                continue
+            normalized_h = _normalize_heading(stripped)
+            sec = SECTION_HEADER_LOOKUP.get(normalized_h)
+            if sec:
+                current_section = sec
+                has_any_detected_section = True
+                continue  # Heading line itself is omitted so heading words (e.g. "Selected") are not counted as action verbs
+
+            # If section headers exist, only evaluate experience, projects, summary, or unheaded preamble for verbs and metrics
+            if has_any_detected_section:
+                if current_section in ("experience", "projects", "summary", None):
+                    work_or_project_lines.append(line)
+            else:
+                work_or_project_lines.append(line)
+
+        evaluation_content_text = "\n".join(work_or_project_lines) if work_or_project_lines else text
+        content_words = re.findall(r"\b[A-Za-z\-]+\b", evaluation_content_text)
+        words_lower = [w.lower() for w in content_words]
         verbs_found = sorted(list({w for w in words_lower if w in STRONG_ACTION_VERBS}))
 
         # Quantifiable metrics: percentages, currency, numerical values with explicit metric units/multipliers.
-        # Excludes standalone 4-digit years (e.g. 2021) and software versions (e.g. 3.10).
+        # Explicitly excludes standalone years, durations, and software versions (e.g. 12 years, 3.10).
+        # Includes patient volume, user counts, financial figures, percentages, request rates, latency/time savings.
         metric_matches = re.findall(
-            r"(?:\$[\d,]+(?:\.\d+)?(?:k|m|b|million|billion)?|\b\d+(?:\.\d+)?%|\b\d+x\b|\b\d+(?:[ \t]{0,3}(?:k|m|million|billion|users|requests|ms|seconds|hours)|(?:\+[ \t]{0,2}|[ \t]{0,3})years)\b)",
-            text,
+            r"(?:\$[\d,]+(?:\.\d+)?(?:k|m|b|million|billion)?|\b\d+(?:\.\d+)?%|\b\d+x\b|\b\d+(?:,\d{3})*(?:\.\d+)?(?:[ \t]{0,2}(?:k|m|b|million|billion))?[ \t]+(?:patients|users|requests|records|accounts|clients|customers|tickets|transactions|queries|calls|students|visitors|downloads|releases)\b|\b\d+(?:\.\d+)?[ \t]{0,2}(?:ms|milliseconds|seconds|minutes|hours)\b|\b\d+(?:\.\d+)?[ \t]{0,2}(?:k|m|b|million|billion)\b(?![ \t]+years?\b))",
+            evaluation_content_text,
             re.IGNORECASE,
         )
         metric_count = len(metric_matches)
 
         impact_score = 0.0
-        # Verb variety evaluation (target: at least 6 distinct strong action verbs)
-        verb_ratio = min(1.0, len(verbs_found) / 6.0)
+        # Verb variety evaluation (target: at least 5 distinct strong action verbs)
+        verb_ratio = min(1.0, len(verbs_found) / 5.0)
         impact_score += verb_ratio * 50.0
 
         # Metric presence evaluation (target: at least 4 quantifiable accomplishments)

@@ -1,9 +1,19 @@
 from __future__ import annotations
 
 import hashlib
+import os
+import re
 from uuid import uuid4
 
-from app.db.session import SessionLocal
+# Set deterministic fallback environment variables before application imports
+os.environ.setdefault("CAREERSYNC_JWT_SECRET", "seed_dev_secret_key_at_least_32_bytes_long!!")
+os.environ.setdefault("CAREERSYNC_ENVIRONMENT", "development")
+
+from sqlalchemy import text
+
+from app.core.config import get_settings
+from app.db.base import Base
+from app.db.session import SessionLocal, engine
 from app.models.entities import (
     Application,
     CandidateProfile,
@@ -16,15 +26,45 @@ from app.models.entities import (
 )
 from app.models.enums import ApplicationStatus, JobStatus, ProcessingStatus, UserRole
 from app.security.passwords import hash_password
+from app.services.application_status import record_application_status_change
 from app.services.evaluation import EvaluationService
 
 
+def _sanitize_db_url(url: str) -> str:
+    """Mask credentials in database URL for safe diagnostic logging."""
+    return re.sub(r"://([^:@]+):([^@]+)@", r"://\1:***@", url)
+
+
+def verify_and_get_db_target() -> str:
+    settings = get_settings()
+    target_url = settings.database_url
+    sanitized = _sanitize_db_url(target_url)
+
+    # Strictly verify connectivity. Refuse arbitrary fallback to unintended database files.
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+    except Exception as exc:
+        raise RuntimeError(
+            f"Configured database ({sanitized}) is unreachable: {exc}. "
+            "Refusing to write demonstration data to arbitrary fallback or unconfigured location."
+        ) from exc
+
+    return sanitized
+
+
 def seed_database() -> None:
-    db = SessionLocal()
+    sanitized_url = verify_and_get_db_target()
+    print(f"[*] Verified target database: {sanitized_url}")
     print("[*] Seeding CareerSync AI database with deterministic demo data...")
+
+    # Ensure tables exist in development / test environments
+    Base.metadata.create_all(bind=engine)
+
+    db = SessionLocal()
     password_hash = hash_password("Password123456!")
 
-    # 1. Recruiters
+    # 1. Recruiters across Multiple Domains
     recruiters_data = [
         {
             "email": "recruiter.sarah@careersync.dev",
@@ -33,6 +73,10 @@ def seed_database() -> None:
         {
             "email": "recruiter.marcus@careersync.dev",
             "org": "Nexus Infrastructure Labs",
+        },
+        {
+            "email": "recruiter.aris@careersync.dev",
+            "org": "BioHealth Analytics",
         },
     ]
 
@@ -48,12 +92,17 @@ def seed_database() -> None:
             db.flush()
         else:
             profile = db.query(RecruiterProfile).filter(RecruiterProfile.user_id == user.id).first()
+            if not profile:
+                profile = RecruiterProfile(user_id=user.id, organization_name=r["org"])
+                db.add(profile)
+                db.flush()
         recruiters[r["email"]] = profile
 
-    # 2. Realistic Jobs
     sarah = recruiters["recruiter.sarah@careersync.dev"]
     marcus = recruiters["recruiter.marcus@careersync.dev"]
+    aris = recruiters["recruiter.aris@careersync.dev"]
 
+    # 2. Multi-Domain Requisitions
     jobs_data = [
         {
             "recruiter_id": sarah.id,
@@ -85,7 +134,7 @@ def seed_database() -> None:
             "work_arrangement": "Remote",
             "experience_min_years": 6.0,
             "education_required": "Master",
-            "description": "Design high-throughput vector search pipelines, Celery background tasks, and integrate local embedding microservices with PostgreSQL pgvector.",
+            "description": "Design high-throughput vector search pipelines, background workers, and integrate local embedding microservices with PostgreSQL pgvector.",
             "skills_weight": 40,
             "experience_weight": 30,
             "education_weight": 15,
@@ -118,6 +167,27 @@ def seed_database() -> None:
                 {"name": "Python", "required": False, "min_years": 2.0},
             ],
         },
+        {
+            "recruiter_id": aris.id,
+            "title": "Clinical Informatics Data Analyst",
+            "department": "Clinical Data Operations",
+            "location": "Boston, MA (Hybrid)",
+            "employment_type": "Full-time",
+            "work_arrangement": "Hybrid",
+            "experience_min_years": 3.0,
+            "education_required": "Bachelor",
+            "description": "Analyze clinical EHR datasets, extract patient cohort metrics, and maintain data pipelines using Python, SQL, and healthcare ontology standards.",
+            "skills_weight": 40,
+            "experience_weight": 30,
+            "education_weight": 15,
+            "semantic_weight": 15,
+            "skills": [
+                {"name": "Python", "required": True, "min_years": 3.0},
+                {"name": "SQL", "required": True, "min_years": 3.0},
+                {"name": "EHR", "required": True, "min_years": 2.0},
+                {"name": "Healthcare Data", "required": False, "min_years": 1.0},
+            ],
+        },
     ]
 
     jobs: dict[str, Job] = {}
@@ -146,15 +216,16 @@ def seed_database() -> None:
                         name=s["name"],
                         normalized_name=s["name"].casefold(),
                         required=s["required"],
-                        min_years=s["min_years"],
+                        min_years=s.get("min_years"),
                     )
                 )
             db.add(job)
             db.flush()
         jobs[jd["title"]] = job
 
-    # 3. 10 Realistic Candidates with Intentional Variation (Strong, Partial, Weak)
+    # 3. 12 Diverse Candidates across Experience Tiers (Fresher, Mid, Staff)
     candidates_data = [
+        # Frontend Domain
         {
             "email": "alice.vance@example.com",
             "name": "Alice Vance",
@@ -163,7 +234,9 @@ def seed_database() -> None:
             "experience": 6.5,
             "degree": "Bachelor",
             "skills": ["React", "TypeScript", "Next.js", "Tailwind CSS"],
-            "resume_text": "Senior Frontend Engineer with 6.5 years experience in React, TypeScript, Next.js, and Tailwind CSS. Built high-traffic web applications.",
+            "resume_text": "Senior Frontend Engineer with 6.5 years experience in React, TypeScript, Next.js, and Tailwind CSS. Built high-traffic web applications with complex state management.",
+            "target_job": "Senior Frontend Engineer",
+            "target_status": ApplicationStatus.OFFERED,
         },
         {
             "email": "bob.miller@example.com",
@@ -173,7 +246,9 @@ def seed_database() -> None:
             "experience": 4.0,
             "degree": "Bachelor",
             "skills": ["React", "TypeScript"],
-            "resume_text": "React Developer with 4 years experience creating responsive UI components in React and TypeScript. Familiar with CSS utility frameworks.",
+            "resume_text": "React Developer with 4 years experience creating responsive UI components in React and TypeScript. Familiar with CSS utility frameworks and modern bundlers.",
+            "target_job": "Senior Frontend Engineer",
+            "target_status": ApplicationStatus.SHORTLISTED,
         },
         {
             "email": "clara.chen@example.com",
@@ -183,8 +258,11 @@ def seed_database() -> None:
             "experience": 1.5,
             "degree": "Bachelor",
             "skills": ["JavaScript", "HTML", "CSS"],
-            "resume_text": "Junior Frontend Developer with 1.5 years experience in HTML, CSS, JavaScript, and basic React web forms.",
+            "resume_text": "Junior Frontend Developer with 1.5 years experience in HTML, CSS, JavaScript, and basic React web forms. Eager to master TypeScript and modern frontend frameworks.",
+            "target_job": "Senior Frontend Engineer",
+            "target_status": ApplicationStatus.NEW,
         },
+        # AI / ML Platform Domain
         {
             "email": "david.ross@example.com",
             "name": "David Ross",
@@ -193,7 +271,9 @@ def seed_database() -> None:
             "experience": 8.0,
             "degree": "Master",
             "skills": ["Python", "FastAPI", "PyTorch", "Docker"],
-            "resume_text": "Senior ML Architect with 8 years of Python backend experience. Specialized in FastAPI microservices, PyTorch neural architectures, and Docker deployments.",
+            "resume_text": "Senior ML Architect with 8 years of Python backend experience. Specialized in FastAPI microservices, PyTorch neural architectures, and Docker deployments at scale.",
+            "target_job": "Staff AI Platform Engineer",
+            "target_status": ApplicationStatus.SHORTLISTED,
         },
         {
             "email": "elena.rostova@example.com",
@@ -203,7 +283,9 @@ def seed_database() -> None:
             "experience": 4.5,
             "degree": "Bachelor",
             "skills": ["Python", "FastAPI"],
-            "resume_text": "Backend Engineer with 4.5 years experience in Python and FastAPI REST API development. Strong relational database design.",
+            "resume_text": "Backend Engineer with 4.5 years experience in Python and FastAPI REST API development. Strong relational database design, caching, and background workers.",
+            "target_job": "Staff AI Platform Engineer",
+            "target_status": ApplicationStatus.UNDER_REVIEW,
         },
         {
             "email": "faisal.khan@example.com",
@@ -213,8 +295,11 @@ def seed_database() -> None:
             "experience": 2.0,
             "degree": "Bachelor",
             "skills": ["Python", "SQL"],
-            "resume_text": "Data analyst with 2 years of Python scripting and SQL queries. Looking to transition into software engineering.",
+            "resume_text": "Data analyst with 2 years of Python scripting and SQL queries. Looking to transition into software engineering and platform engineering.",
+            "target_job": "Staff AI Platform Engineer",
+            "target_status": ApplicationStatus.REJECTED,
         },
+        # Cloud / DevOps Domain
         {
             "email": "grace.hopper@example.com",
             "name": "Grace Hopper",
@@ -224,6 +309,8 @@ def seed_database() -> None:
             "degree": "Master",
             "skills": ["Kubernetes", "Docker", "AWS", "Python"],
             "resume_text": "Principal Infrastructure Architect with 9 years designing enterprise Kubernetes clusters, Docker container platforms, and multi-region AWS cloud systems.",
+            "target_job": "Lead DevOps Architect",
+            "target_status": ApplicationStatus.OFFERED,
         },
         {
             "email": "henry.zhao@example.com",
@@ -233,7 +320,9 @@ def seed_database() -> None:
             "experience": 5.0,
             "degree": "Bachelor",
             "skills": ["Docker", "AWS", "Linux"],
-            "resume_text": "SRE with 5 years experience in Docker containerization, AWS operations, and Linux system engineering.",
+            "resume_text": "SRE with 5 years experience in Docker containerization, AWS operations, and Linux system engineering. Experienced with monitoring and incident management.",
+            "target_job": "Lead DevOps Architect",
+            "target_status": ApplicationStatus.UNDER_REVIEW,
         },
         {
             "email": "isabella.moretti@example.com",
@@ -243,7 +332,9 @@ def seed_database() -> None:
             "experience": 2.0,
             "degree": "Bachelor",
             "skills": ["Docker"],
-            "resume_text": "Junior DevOps Engineer with 2 years maintaining Docker containers and basic CI/CD GitHub workflows.",
+            "resume_text": "Junior DevOps Engineer with 2 years maintaining Docker containers and basic CI/CD GitHub workflows. Currently studying for AWS certifications.",
+            "target_job": "Lead DevOps Architect",
+            "target_status": ApplicationStatus.NEW,
         },
         {
             "email": "jonathan.taylor@example.com",
@@ -253,7 +344,34 @@ def seed_database() -> None:
             "experience": 7.0,
             "degree": "Bachelor",
             "skills": ["Linux", "Bash"],
-            "resume_text": "Systems Administrator with 7 years administering on-premise Linux hardware and writing bash scripts.",
+            "resume_text": "Systems Administrator with 7 years administering on-premise Linux hardware and writing bash scripts. Minimal experience with public cloud or containers.",
+            "target_job": "Lead DevOps Architect",
+            "target_status": ApplicationStatus.REJECTED,
+        },
+        # Healthcare Data Informatics Domain
+        {
+            "email": "maya.lin@example.com",
+            "name": "Dr. Maya Lin",
+            "headline": "Senior Healthcare Informatics Specialist",
+            "location": "Boston, MA",
+            "experience": 5.5,
+            "degree": "Master",
+            "skills": ["Python", "SQL", "EHR", "Healthcare Data"],
+            "resume_text": "Clinical Data Specialist with 5.5 years experience querying EHR electronic health records, writing clinical Python analytical pipelines, and optimizing SQL queries.",
+            "target_job": "Clinical Informatics Data Analyst",
+            "target_status": ApplicationStatus.SHORTLISTED,
+        },
+        {
+            "email": "kevin.patel@example.com",
+            "name": "Kevin Patel",
+            "headline": "Junior Healthcare Data Analyst",
+            "location": "Cambridge, MA",
+            "experience": 1.5,
+            "degree": "Bachelor",
+            "skills": ["SQL", "Python"],
+            "resume_text": "Junior Health Data Analyst with 1.5 years experience in SQL database reporting and basic Python data processing. Looking to expand into clinical EHR analytics.",
+            "target_job": "Clinical Informatics Data Analyst",
+            "target_status": ApplicationStatus.NEW,
         },
     ]
 
@@ -277,31 +395,28 @@ def seed_database() -> None:
             db.flush()
         else:
             candidate = db.query(CandidateProfile).filter(CandidateProfile.user_id == user.id).first()
+            if not candidate:
+                candidate = CandidateProfile(
+                    user_id=user.id,
+                    email=cd["email"],
+                    name=cd["name"],
+                    headline=cd["headline"],
+                    location=cd["location"],
+                    total_experience_years=cd["experience"],
+                    education={"degree": cd["degree"], "skills": cd["skills"]},
+                )
+                db.add(candidate)
+                db.flush()
         candidates[cd["email"]] = candidate
 
-    # 4. Resumes and Applications
+    # 4. Resumes, Applications, Status Transitions, and Evaluations
     eval_service = EvaluationService()
 
-    # Map who applies to which job
-    application_mappings = [
-        # Job: Senior Frontend Engineer
-        ("Senior Frontend Engineer", "alice.vance@example.com", candidates_data[0]["resume_text"]),
-        ("Senior Frontend Engineer", "bob.miller@example.com", candidates_data[1]["resume_text"]),
-        ("Senior Frontend Engineer", "clara.chen@example.com", candidates_data[2]["resume_text"]),
-        # Job: Staff AI Platform Engineer
-        ("Staff AI Platform Engineer", "david.ross@example.com", candidates_data[3]["resume_text"]),
-        ("Staff AI Platform Engineer", "elena.rostova@example.com", candidates_data[4]["resume_text"]),
-        ("Staff AI Platform Engineer", "faisal.khan@example.com", candidates_data[5]["resume_text"]),
-        # Job: Lead DevOps Architect
-        ("Lead DevOps Architect", "grace.hopper@example.com", candidates_data[6]["resume_text"]),
-        ("Lead DevOps Architect", "henry.zhao@example.com", candidates_data[7]["resume_text"]),
-        ("Lead DevOps Architect", "isabella.moretti@example.com", candidates_data[8]["resume_text"]),
-        ("Lead DevOps Architect", "jonathan.taylor@example.com", candidates_data[9]["resume_text"]),
-    ]
-
-    for job_title, cand_email, resume_text in application_mappings:
-        job = jobs[job_title]
-        cand = candidates[cand_email]
+    for cd in candidates_data:
+        job = jobs[cd["target_job"]]
+        cand = candidates[cd["email"]]
+        resume_text = cd["resume_text"]
+        target_status = cd["target_status"]
 
         # Check existing application
         existing_app = (
@@ -338,27 +453,53 @@ def seed_database() -> None:
                 job_id=job.id,
                 candidate_id=cand.id,
                 resume_id=resume.id,
-                status=ApplicationStatus.UNDER_REVIEW,
+                status=ApplicationStatus.NEW,
             )
             db.add(app)
+            db.flush()
+            record_application_status_change(
+                db,
+                app,
+                from_status=None,
+                to_status=ApplicationStatus.NEW,
+                changed_by_user_id=cand.user_id,
+            )
+
+            # Advance status progression to target_status if applicable
+            recruiter_user = db.get(RecruiterProfile, job.recruiter_id)
+            actor_id = recruiter_user.user_id if recruiter_user else None
+
+            if target_status == ApplicationStatus.UNDER_REVIEW:
+                record_application_status_change(db, app, from_status=ApplicationStatus.NEW, to_status=ApplicationStatus.UNDER_REVIEW, changed_by_user_id=actor_id)
+            elif target_status == ApplicationStatus.SHORTLISTED:
+                record_application_status_change(db, app, from_status=ApplicationStatus.NEW, to_status=ApplicationStatus.UNDER_REVIEW, changed_by_user_id=actor_id)
+                record_application_status_change(db, app, from_status=ApplicationStatus.UNDER_REVIEW, to_status=ApplicationStatus.SHORTLISTED, changed_by_user_id=actor_id)
+            elif target_status == ApplicationStatus.OFFERED:
+                record_application_status_change(db, app, from_status=ApplicationStatus.NEW, to_status=ApplicationStatus.UNDER_REVIEW, changed_by_user_id=actor_id)
+                record_application_status_change(db, app, from_status=ApplicationStatus.UNDER_REVIEW, to_status=ApplicationStatus.SHORTLISTED, changed_by_user_id=actor_id)
+                record_application_status_change(db, app, from_status=ApplicationStatus.SHORTLISTED, to_status=ApplicationStatus.INTERVIEWING, changed_by_user_id=actor_id)
+                record_application_status_change(db, app, from_status=ApplicationStatus.INTERVIEWING, to_status=ApplicationStatus.OFFERED, changed_by_user_id=actor_id)
+            elif target_status == ApplicationStatus.REJECTED:
+                record_application_status_change(db, app, from_status=ApplicationStatus.NEW, to_status=ApplicationStatus.REJECTED, changed_by_user_id=actor_id)
+
             db.flush()
 
             # Run deterministic evaluation
             eval_service.evaluate_application(db, application_id=app.id, recruiter_id=job.recruiter_id)
 
-            # Add sample recruiter note for top candidate
-            if "alice" in cand_email or "david" in cand_email or "grace" in cand_email:
+            # Add sample recruiter note for shortlisted and offered candidates
+            if target_status in (ApplicationStatus.SHORTLISTED, ApplicationStatus.OFFERED):
                 note = RecruiterNote(
                     application_id=app.id,
                     recruiter_id=job.recruiter_id,
-                    body="Demonstrated strong stack alignment during preliminary review. High priority candidate.",
+                    body=f"Candidate {cand.name} demonstrates excellent domain qualifications and strong match metrics. Moving forward.",
                 )
                 db.add(note)
                 db.flush()
 
     db.commit()
     db.close()
-    print("[+] CareerSync AI database seeded successfully!")
+    print("[+] CareerSync AI database seeded successfully with deterministic, multi-domain demonstration data!")
 
 
 if __name__ == "__main__":

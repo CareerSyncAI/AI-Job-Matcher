@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import re
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID
 
@@ -11,17 +12,33 @@ from fastapi import (
     File,
     HTTPException,
     Request,
+    Response,
     UploadFile,
     status,
 )
+from sqlalchemy import and_, or_, update
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_recruiter_profile
 from app.core.config import get_settings
 from app.core.logging import mask_email
 from app.db.session import SessionLocal, get_db
-from app.models.entities import Application, CandidateProfile, Job, RecruiterProfile, Resume, User
-from app.models.enums import ApplicationStatus, AttentionReason, ProcessingStatus, UserRole
+from app.models.entities import (
+    Application,
+    CandidateProfile,
+    Job,
+    RecruiterProfile,
+    Resume,
+    ResumeAnalysisRun,
+    User,
+)
+from app.models.enums import (
+    ApplicationStatus,
+    AttentionReason,
+    ProcessingStatus,
+    ResumeAnalysisStatus,
+    UserRole,
+)
 from app.schemas.resumes import (
     AnalyzeTextPayload,
     ATSAnalysisSchema,
@@ -328,21 +345,41 @@ def _process_resume_inline(resume_id: UUID, job_id: UUID) -> None:
     settings = get_settings()
     db = SessionLocal()
     try:
+        now = datetime.now(UTC)
+        stale_threshold = now - timedelta(seconds=max(settings.resume_extraction_timeout_seconds * 2, 120))
+        claim = db.execute(
+            update(Resume)
+            .where(
+                Resume.id == resume_id,
+                or_(
+                    Resume.processing_status.in_([ProcessingStatus.QUEUED, ProcessingStatus.UPLOADING]),
+                    and_(
+                        Resume.processing_status == ProcessingStatus.PROCESSING,
+                        Resume.updated_at < stale_threshold,
+                    ),
+                ),
+            )
+            .values(
+                processing_status=ProcessingStatus.PROCESSING,
+                updated_at=now,
+            )
+            .execution_options(synchronize_session=False)
+        )
+        db.commit()
+        if (claim.rowcount or 0) != 1:
+            existing = db.get(Resume, resume_id)
+            if existing:
+                logger.info(
+                    "Resume %s not available for inline processing claim (status: %s); skipping duplicate execution.",
+                    resume_id,
+                    existing.processing_status,
+                )
+            return
+
         resume = db.get(Resume, resume_id)
         if not resume:
-            logger.error("Resume %s not found for inline processing", resume_id)
+            logger.error("Resume %s not found for inline processing after claim", resume_id)
             return
-
-        if resume.processing_status == ProcessingStatus.NEEDS_ATTENTION:
-            logger.warning(
-                "Resume %s is already marked %s; aborting inline processing.",
-                resume_id,
-                resume.processing_status,
-            )
-            return
-
-        resume.processing_status = ProcessingStatus.PROCESSING
-        db.commit()
 
         from app.services.storage import StoragePathError, resolve_safe_storage_path
 
@@ -462,8 +499,16 @@ def _process_resume_inline(resume_id: UUID, job_id: UUID) -> None:
             resume.needs_attention_reason = None
         except Exception as eval_exc:
             logger.error("Evaluation failed for application %s: %s", application.id, eval_exc)
-            resume.processing_status = ProcessingStatus.NEEDS_ATTENTION
-            resume.needs_attention_reason = AttentionReason.ANALYSIS_FAILED
+            db.rollback()
+            try:
+                res_rec = db.get(Resume, resume_id)
+                if res_rec and res_rec.processing_status != ProcessingStatus.NEEDS_ATTENTION:
+                    res_rec.processing_status = ProcessingStatus.NEEDS_ATTENTION
+                    res_rec.needs_attention_reason = AttentionReason.ANALYSIS_FAILED
+                    db.commit()
+            except Exception:
+                db.rollback()
+            return
 
         db.commit()
     except Exception as exc:
@@ -538,6 +583,19 @@ def get_resume(
 
     verify_resume_access(resume, current_user, db)
 
+    # Auto-recover if stranded in PROCESSING state beyond timeout lease
+    if resume.processing_status == ProcessingStatus.PROCESSING:
+        settings = get_settings()
+        timeout = max(settings.resume_extraction_timeout_seconds * 2, 120)
+        now = datetime.now(UTC)
+        if resume.updated_at:
+            ref_dt = resume.updated_at if resume.updated_at.tzinfo else resume.updated_at.replace(tzinfo=UTC)
+            if (now - ref_dt).total_seconds() > timeout:
+                resume.processing_status = ProcessingStatus.NEEDS_ATTENTION
+                resume.needs_attention_reason = AttentionReason.ANALYSIS_FAILED
+                db.commit()
+                db.refresh(resume)
+
     return ResumeResponse(
         id=resume.id,
         mime_type=resume.mime_type,
@@ -546,6 +604,83 @@ def get_resume(
         needs_attention_reason=resume.needs_attention_reason,
         uploaded_at=resume.created_at,
     )
+
+
+@download_router.delete("/{resume_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_resume(
+    resume_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Response:
+    """Safely delete a candidate's unneeded or failed resume.
+
+    Enforces:
+    - Candidate ownership: Candidate can only delete their own resume.
+    - Historical evaluation record protection: If any submitted application references this resume,
+      deletion is rejected with HTTP 409 Conflict to protect audit trails.
+    - If unattached: Deletes physical storage, cascades associated analysis runs, and removes resume record.
+    """
+    resume = db.get(Resume, resume_id)
+    if not resume:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Resume not found.")
+
+    if current_user.role == UserRole.RECRUITER:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Recruiters cannot delete candidate resume documents.",
+        )
+
+    verify_resume_access(resume, current_user, db)
+
+    # Prevent deleting a resume while processing or an analysis run is active
+    active_run_exists = (
+        db.query(ResumeAnalysisRun.id)
+        .filter(
+            ResumeAnalysisRun.resume_id == resume_id,
+            ResumeAnalysisRun.status.in_([ResumeAnalysisStatus.QUEUED, ResumeAnalysisStatus.RUNNING]),
+        )
+        .first()
+        is not None
+    )
+    if (
+        resume.processing_status in (ProcessingStatus.QUEUED, ProcessingStatus.UPLOADING, ProcessingStatus.PROCESSING)
+        or active_run_exists
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cannot delete resume while analysis or processing is in progress.",
+        )
+
+    # Protect historical evaluation records of submitted applications
+    linked_applications_count = (
+        db.query(Application)
+        .filter(Application.resume_id == resume_id)
+        .count()
+    )
+    if linked_applications_count > 0:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Cannot delete resume: resume is associated with submitted job application(s). "
+                "Historical evaluation records and candidate audit trails must be preserved."
+            ),
+        )
+
+    storage_key = resume.storage_key
+
+    # Clean up associated analysis runs and remove resume record first
+    db.query(ResumeAnalysisRun).filter(ResumeAnalysisRun.resume_id == resume_id).delete(synchronize_session=False)
+    db.delete(resume)
+    db.commit()
+
+    # Clean up physical storage after transaction commits so DB reference check sees it removed
+    if storage_key:
+        try:
+            ResumeService.delete_storage_key(storage_key, db=db)
+        except Exception as exc:
+            logger.warning("Could not delete physical storage key %s: %s", storage_key, exc)
+
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @download_router.get("/{resume_id}/ats", response_model=ATSAnalysisSchema)
@@ -561,10 +696,22 @@ def analyze_stored_resume_ats(
 
     verify_resume_access(resume, current_user, db)
 
+    # Auto-recover if stranded in PROCESSING state beyond timeout lease
+    if resume.processing_status == ProcessingStatus.PROCESSING:
+        settings = get_settings()
+        timeout = max(settings.resume_extraction_timeout_seconds * 2, 120)
+        now = datetime.now(UTC)
+        if resume.updated_at:
+            ref_dt = resume.updated_at if resume.updated_at.tzinfo else resume.updated_at.replace(tzinfo=UTC)
+            if (now - ref_dt).total_seconds() > timeout:
+                resume.processing_status = ProcessingStatus.NEEDS_ATTENTION
+                resume.needs_attention_reason = AttentionReason.ANALYSIS_FAILED
+                db.commit()
+                db.refresh(resume)
+
     text = resume.extracted_text or ""
     if not text.strip() and resume.storage_key:
         try:
-            from app.core.config import get_settings
             from app.services.storage import resolve_safe_storage_path
             from app.services.text_extraction import extract_text_from_file
 
@@ -601,6 +748,19 @@ def _get_authorized_resume(resume_id: UUID, current_user: User, db: Session) -> 
     if not resume:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Resume not found.")
     verify_resume_access(resume, current_user, db)
+
+    # Auto-recover if stranded in PROCESSING state beyond timeout lease
+    if resume.processing_status == ProcessingStatus.PROCESSING:
+        settings = get_settings()
+        timeout = max(settings.resume_extraction_timeout_seconds * 2, 120)
+        now = datetime.now(UTC)
+        if resume.updated_at:
+            ref_dt = resume.updated_at if resume.updated_at.tzinfo else resume.updated_at.replace(tzinfo=UTC)
+            if (now - ref_dt).total_seconds() > timeout:
+                resume.processing_status = ProcessingStatus.NEEDS_ATTENTION
+                resume.needs_attention_reason = AttentionReason.ANALYSIS_FAILED
+                db.commit()
+                db.refresh(resume)
     return resume
 
 

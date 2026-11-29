@@ -1,9 +1,10 @@
 import asyncio
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
+from sqlalchemy import and_, or_, update
 from sqlalchemy.orm import Session, selectinload
 
 from app.api.deps import get_recruiter_profile, require_roles
@@ -199,22 +200,42 @@ def _process_profile_resume_inline(resume_id: UUID, candidate_id: UUID) -> None:
     settings = get_settings()
     db = SessionLocal()
     try:
+        now = datetime.now(UTC)
+        stale_threshold = now - timedelta(seconds=max(settings.resume_extraction_timeout_seconds * 2, 120))
+        claim = db.execute(
+            update(Resume)
+            .where(
+                Resume.id == resume_id,
+                or_(
+                    Resume.processing_status.in_([ProcessingStatus.QUEUED, ProcessingStatus.UPLOADING]),
+                    and_(
+                        Resume.processing_status == ProcessingStatus.PROCESSING,
+                        Resume.updated_at < stale_threshold,
+                    ),
+                ),
+            )
+            .values(
+                processing_status=ProcessingStatus.PROCESSING,
+                updated_at=now,
+            )
+            .execution_options(synchronize_session=False)
+        )
+        db.commit()
+        if (claim.rowcount or 0) != 1:
+            existing = db.get(Resume, resume_id)
+            if existing:
+                logger.info(
+                    "Profile resume %s not available for processing claim (status: %s); skipping duplicate execution.",
+                    resume_id,
+                    existing.processing_status,
+                )
+            return
+
         resume = db.get(Resume, resume_id)
         candidate = db.get(CandidateProfile, candidate_id)
         if not resume or not candidate:
             logger.error("Resume %s or Candidate %s missing for profile processing", resume_id, candidate_id)
             return
-
-        if resume.processing_status == ProcessingStatus.NEEDS_ATTENTION:
-            logger.warning(
-                "Profile resume %s is already marked %s; aborting inline processing.",
-                resume_id,
-                resume.processing_status,
-            )
-            return
-
-        resume.processing_status = ProcessingStatus.PROCESSING
-        db.commit()
 
         from app.services.storage import StoragePathError, resolve_safe_storage_path
 
@@ -434,7 +455,7 @@ def candidate_match_results(
         .filter(Application.id == application_id, Application.candidate_id == candidate.id)
         .one_or_none()
     )
-    if not application:
+    if not application or not application.job:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Application not found.")
 
     all_runs = sorted(
@@ -702,7 +723,7 @@ def update_application_status(
         .with_for_update()
         .one_or_none()
     )
-    if not application:
+    if not application or not application.job:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Application not found.")
     JobService.owned_job(db, job_id=application.job_id, recruiter_id=recruiter.id)
     if not can_transition_application_status(application.status, payload.status):
@@ -741,7 +762,7 @@ def add_recruiter_note(
     db: Session = Depends(get_db),
 ) -> RecruiterNoteResponse:
     application = db.get(Application, application_id)
-    if not application:
+    if not application or not application.job:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Application not found.")
     JobService.owned_job(db, job_id=application.job_id, recruiter_id=recruiter.id)
     note = RecruiterNote(application_id=application.id, recruiter_id=recruiter.id, body=payload.body)
@@ -774,6 +795,9 @@ def list_job_candidates(
             selectinload(Application.job).selectinload(Job.skills),
             selectinload(Application.candidate),
             selectinload(Application.resume),
+            selectinload(Application.evaluation_runs).selectinload(EvaluationRun.match_result).selectinload(MatchResult.evaluated_skills),
+            selectinload(Application.evaluation_runs).selectinload(EvaluationRun.match_result).selectinload(MatchResult.evidence_claims),
+            selectinload(Application.notes),
         )
         .filter(Application.job_id == job_id)
         .all()
@@ -802,6 +826,9 @@ def get_job_candidate_detail(
             selectinload(Application.job).selectinload(Job.skills),
             selectinload(Application.candidate),
             selectinload(Application.resume),
+            selectinload(Application.evaluation_runs).selectinload(EvaluationRun.match_result).selectinload(MatchResult.evaluated_skills),
+            selectinload(Application.evaluation_runs).selectinload(EvaluationRun.match_result).selectinload(MatchResult.evidence_claims),
+            selectinload(Application.notes),
         )
         .filter(Application.job_id == job_id, Application.candidate_id == candidate_id)
         .one_or_none()

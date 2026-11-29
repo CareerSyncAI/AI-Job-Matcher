@@ -562,11 +562,62 @@ RAW_TAXONOMY: list[SkillDefinition] = [
     # ── Security & Compliance ──
     SkillDefinition("Data Loss Prevention", DOMAINS["SECURITY"], ("data loss prevention", "dlp")),
     SkillDefinition("SIEM", DOMAINS["SECURITY"], ("siem", "security information and event management")),
+
+    # ── Data Engineering & Streaming ──
+    SkillDefinition(
+        canonical_name="Kafka",
+        category=DOMAINS["DATABASES"],
+        aliases=("kafka", "apache kafka", "kafka streams"),
+        related_skills=("Streaming", "Event-Driven", "Redis"),
+        transferable_to=(),
+    ),
+    SkillDefinition(
+        canonical_name="Airflow",
+        category=DOMAINS["DATA"],
+        aliases=("airflow", "apache airflow", "airflow dags"),
+        related_skills=("Python", "ETL", "Data Pipelines"),
+        transferable_to=(),
+    ),
+    SkillDefinition(
+        canonical_name="Machine Learning",
+        category=DOMAINS["AIML"],
+        aliases=("machine learning", "ml"),
+        is_ambiguous=True,
+        disambiguation_contexts=(
+            "machine learning", "model", "models", "algorithms", "ai",
+            "data science", "forecast", "predictive", "deep learning",
+            "neural", "classification", "regression", "training", "supervised",
+        ),
+        related_skills=("Python", "Deep Learning", "PyTorch", "TensorFlow", "Scikit-Learn"),
+        transferable_to=(),
+    ),
 ]
 
 
 _CLAUSE_BOUNDARY_RE = re.compile(
-    r"(?:\r?\n|\.(?=\s|$)|[;!?]|,(?=\s)|\b(?:but|however|although|though|yet|whereas|except|then)\b)",
+    r"(?:\r?\n|\.(?=\s|$)|[;!?|]|,(?=\s)|\b(?:but|however|although|though|yet|whereas|except|(?<!since\s)then)\b)",
+    re.IGNORECASE,
+)
+
+_ACADEMIC_AP_RE = re.compile(
+    r"^\s*(?:physics|chem(?:istry)?|bio(?:logy)?|calc(?:ulus)?|courses?|classes?|exams?|tests?|demonstrations?|teachers?|students?)\b",
+    re.IGNORECASE,
+)
+
+_DEMONSTRATION_VERB_RE = re.compile(
+    r"\b(?:built|developed|implemented|used?|using|managed|led|operated|maintained|"
+    r"performed|delivered|administered|created|designed|architected|engineered|"
+    r"configured|spearheaded|analyzed|automated|handled|monitored|supported)\b",
+    re.IGNORECASE,
+)
+
+_HISTORICAL_NEGATION_RE = re.compile(
+    r"\b(?:previously|formerly|at the time|before(?:\s+then)?|used to|earlier|in the past)\b",
+    re.IGNORECASE,
+)
+
+_LATER_POSITIVE_RE = re.compile(
+    r"\b(?:then|later|since then|afterward|subsequently|now|currently|since \d{4})\b",
     re.IGNORECASE,
 )
 
@@ -578,7 +629,7 @@ _NEGATION_RE = re.compile(
 )
 
 _LEARNING_ONLY_RE = re.compile(
-    r"\b(?:learning|studying|exploring|beginner\s+(?:in|with)|novice\s+(?:in|with)|"
+    r"\b(?:(?<!machine\s)(?<!deep\s)learning|studying|exploring|beginner\s+(?:in|with)|novice\s+(?:in|with)|"
     r"coursework\s+(?:in|on)|taking\s+a\s+course\s+(?:on|in)|tutorial\s+(?:on|for)|"
     r"self[- ]teaching|interested\s+in\s+(?:learning|exploring)|"
     r"aspiring\s+to\s+learn|currently\s+learning|just\s+started\s+learning)\b",
@@ -586,19 +637,22 @@ _LEARNING_ONLY_RE = re.compile(
 )
 
 _THIRD_PARTY_RE = re.compile(
-    r"\b(?:collaborated\s+with|worked\s+(?:with|alongside)\s+(?:a|an|the)?\s*(?:team|engineers?|developers?)|"
-    r"managed\s+(?:a\s+)?(?:team|engineers?|developers?)\s+(?:who|that)\s+used|"
-    r"mentored\s+by|reported\s+to|assisted\s+(?:a|an|the)\s+(?:team|developer|engineer)|"
+    r"\b(?:collaborated\s+with|"
+    r"worked\s+(?:with|alongside)(?:\s+(?:a|an|the))?\s+(?:team|engineers?|developers?)|"
+    r"managed(?:\s+a)?\s+(?:team|engineers?|developers?)\s+(?:who|that)\s+used|"
+    r"mentored\s+by|reported\s+to|assisted(?:\s+(?:a|an|the))?\s+(?:team|developers?|engineers?)|"
     r"(?:engineers?|developers?|team|staff)\s+(?:at|from)\s+(?:another|a|an|the)\s+(?:vendor|company|organization|agency|partner|client)|"
     r"(?:another|third[- ]party|external)\s+(?:vendor|contractor|partner)\b|"
-    r"by\s+(?:my|our|the|another)\s+(?:employer|team|company|client|manager|colleague|vendor))\b",
+    r"by\s+(?:my|our|the|another)\s+(?:employer|team|company|client|manager|colleague|vendor)|"
+    r"(?:(?:the|a|an|another)\s+(?:vendor|company|client|customer|employer|partner|contractor)|our\s+team|the\s+team|my\s+team)\s+(?:used?|uses|using|built|deployed|maintained|implemented|managed|developed))\b",
     re.IGNORECASE,
 )
 
 _QUOTED_REQUIREMENT_RE = re.compile(
-    r"\b(?:job\s+description\s+(?:required|listed|mentioned)|"
+    r"\b(?:job\s+(?:description|posting)\s+(?:required|listed|mentioned|says)|"
     r"requirements?\s*:|role\s+(?:required|asked\s+for)|"
-    r"position\s+requires|seeking\s+(?:a|an))\b",
+    r"position\s+requires|seeking\s+(?:a|an)|"
+    r"listed\s+in\s+the\s+(?:project\s+)?readme|mentioned\s+in\s+the\s+documentation)\b",
     re.IGNORECASE,
 )
 
@@ -682,6 +736,20 @@ class SkillTaxonomy:
             return "third_party"
         if _QUOTED_REQUIREMENT_RE.search(clause):
             return "quoted_requirement"
+
+        # Check for keyword stuffing or bare keyword lists (e.g. pipe-delimited enumeration without verbs)
+        line_start = text.rfind("\n", 0, start)
+        line_start = 0 if line_start == -1 else line_start + 1
+        line_end = text.find("\n", end)
+        line_end = len(text) if line_end == -1 else line_end
+        line = text[line_start:line_end]
+
+        if "|" in line:
+            pipes = line.count("|")
+            demonstration = _DEMONSTRATION_VERB_RE.search(line)
+            if pipes >= 2 and not demonstration:
+                return "keyword_stuffing"
+
         return None
 
     def extract_skill_evidence_from_text(self, text: str) -> dict[str, list[dict[str, Any]]]:
@@ -696,21 +764,55 @@ class SkillTaxonomy:
         lower_text = text.casefold()
         supported: dict[str, dict[str, Any]] = {}
         unsupported: dict[str, dict[str, Any]] = {}
+        raw_mentions_by_skill: dict[str, list[dict[str, Any]]] = {}
 
         for alias, pattern in self._compiled_patterns.items():
             for match in pattern.finditer(text):
                 canon_name = self.alias_to_canonical[alias]
                 definition = self.canonical_map[canon_name.casefold()]
+                start, end = match.start(), match.end()
+
+                # Academic AP disambiguation (AP Physics, AP Chemistry, AP Courses, etc.)
+                if canon_name == "Accounts Payable" and match.group(0).casefold() == "ap":
+                    after_text = text[end:min(len(text), end + 30)]
+                    before_text = text[max(0, start - 30):start]
+                    if _ACADEMIC_AP_RE.search(after_text) or "advanced placement" in before_text.casefold():
+                        continue
 
                 # Contextual disambiguation check for short/ambiguous tokens
-                if definition.is_ambiguous:
+                if definition.is_ambiguous and len(alias) <= 3:
+                    # Clause-local disambiguation check bounded by paragraph/section breaks
+                    window_start = max(0, start - 120)
+                    window_end = min(len(text), end + 120)
+                    prev_break = text.rfind("\n\n", 0, start)
+                    if prev_break != -1:
+                        window_start = max(window_start, prev_break + 2)
+                    next_break = text.find("\n\n", end)
+                    if next_break != -1:
+                        window_end = min(window_end, next_break)
+                    local_text = text[window_start:window_end].casefold()
+                    if not self._passes_disambiguation(local_text, definition.disambiguation_contexts):
+                        continue
+                elif definition.is_ambiguous:
                     if not self._passes_disambiguation(lower_text, definition.disambiguation_contexts):
                         continue
 
-                start, end = match.start(), match.end()
                 snippet_start = max(0, start - 30)
                 snippet_end = min(len(text), end + 30)
                 snippet = text[snippet_start:snippet_end].replace("\n", " ").strip()
+
+                # Get clause for historical analysis
+                w_start = max(0, start - 160)
+                w_end = min(len(text), end + 80)
+                left_t = text[w_start:start]
+                left_b = list(_CLAUSE_BOUNDARY_RE.finditer(left_t))
+                cl_start = w_start + left_b[-1].end() if left_b else w_start
+                right_t = text[end:w_end]
+                right_m = _CLAUSE_BOUNDARY_RE.search(right_t)
+                cl_end = end + right_m.start() if right_m else w_end
+                clause = text[cl_start:cl_end]
+
+                unsupported_reason = self._classify_mention_support(text, start, end)
 
                 entry = {
                     "canonical_name": canon_name,
@@ -719,20 +821,55 @@ class SkillTaxonomy:
                     "character_start": start,
                     "character_end": end,
                     "snippet": snippet,
-                    "confidence": "high",
+                    "clause": clause,
+                    "confidence": "high" if unsupported_reason is None else "low",
+                    "unsupported_reason": unsupported_reason,
                 }
 
-                unsupported_reason = self._classify_mention_support(text, start, end)
-                if unsupported_reason is None:
-                    if canon_name not in supported:
-                        supported[canon_name] = entry
-                    unsupported.pop(canon_name, None)
-                elif canon_name not in supported and canon_name not in unsupported:
+                if canon_name not in raw_mentions_by_skill:
+                    raw_mentions_by_skill[canon_name] = []
+                raw_mentions_by_skill[canon_name].append(entry)
+
+        # Reconcile occurrences per canonical skill
+        for canon_name, entries in raw_mentions_by_skill.items():
+            positives = [e for e in entries if e["unsupported_reason"] is None]
+            negated = [e for e in entries if e["unsupported_reason"] == "negated"]
+            other_unsupported = [e for e in entries if e["unsupported_reason"] not in (None, "negated")]
+
+            if positives and negated:
+                # Check for historical recovery
+                has_hist_neg = any(_HISTORICAL_NEGATION_RE.search(e["clause"]) for e in negated)
+                later_pos = None
+                for pos in positives:
+                    if _LATER_POSITIVE_RE.search(pos["clause"]):
+                        later_pos = pos
+                        break
+                    # Also check transitional span between preceding negated mention and this positive mention
+                    for neg in negated:
+                        if neg["character_end"] <= pos["character_start"]:
+                            span_between = text[neg["character_end"]:pos["character_start"]]
+                            if _LATER_POSITIVE_RE.search(span_between):
+                                later_pos = pos
+                                break
+                    if later_pos:
+                        break
+
+                if has_hist_neg and later_pos:
+                    # Pick the later positive mention
+                    supported[canon_name] = later_pos
+                else:
+                    # Unresolved contradiction between positive mention and denial
                     unsupported[canon_name] = {
-                        **entry,
-                        "unsupported_reason": unsupported_reason,
+                        **positives[0],
+                        "unsupported_reason": "conflicting_mentions",
                         "confidence": "low",
                     }
+            elif positives:
+                supported[canon_name] = positives[0]
+            elif negated:
+                unsupported[canon_name] = negated[0]
+            elif other_unsupported:
+                unsupported[canon_name] = other_unsupported[0]
 
         return {
             "supported": list(supported.values()),
