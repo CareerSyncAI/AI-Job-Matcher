@@ -26,6 +26,7 @@ export const ResumeStudioResults: React.FC<ResumeStudioResultsProps> = ({
   isDark = true,
 }) => {
   const [skillSearch, setSkillSearch] = useState("");
+  const [showAllSkills, setShowAllSkills] = useState(false);
   const [expandedDimension, setExpandedDimension] = useState<string | null>(null);
 
   const qualitySummary = getResumeQualitySummary(data?.atsScore);
@@ -114,6 +115,16 @@ export const ResumeStudioResults: React.FC<ResumeStudioResultsProps> = ({
             <p className={isDark ? "text-slate-400" : "text-slate-600"}>
               <strong>Information Gaps vs. Quality Issues:</strong> Missing sections or unmentioned tools simply indicate unstated information. Adding those credentials explicitly will directly raise your compatibility.
             </p>
+            <div className="flex flex-wrap items-center gap-3 pt-1 text-[11px]">
+              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-medium">
+                <IconCheckCircle size={12} />
+                Verified In-Document Finding: Grounded directly in extracted text
+              </span>
+              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700 font-medium">
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+                Heuristic Analysis: Structural guideline recommendations
+              </span>
+            </div>
           </div>
           <div className="flex items-center gap-2 shrink-0 self-start sm:self-center">
             <Link
@@ -461,43 +472,72 @@ export const ResumeStudioResults: React.FC<ResumeStudioResultsProps> = ({
             )}
 
             {/* Skills Pills */}
-            <div className="flex flex-wrap gap-2" role="list" aria-label="Extracted skills">
-              {filteredSkills.length > 0 ? (
-                filteredSkills.map((skill, idx) => (
-                  <span
-                    key={idx}
-                    role="listitem"
-                    className={`px-3 py-1 text-xs font-medium rounded-lg border transition ${
-                      isDark
-                        ? "text-emerald-300 bg-emerald-500/10 border-emerald-500/20 hover:border-emerald-500/40"
-                        : "text-emerald-800 bg-emerald-50 border-emerald-200 hover:border-emerald-300"
-                    }`}
-                  >
-                    {skill}
-                  </span>
-                ))
-              ) : rawSkillsList.length > 0 ? (
-                <div
-                  className={`p-3 rounded-xl border text-xs w-full ${
-                    isDark
-                      ? "bg-slate-950/40 border-slate-800 text-slate-400"
-                      : "bg-slate-50 border-slate-200 text-slate-600"
-                  }`}
-                >
-                  No skills matched &ldquo;{skillSearch}&rdquo;.
+            {(() => {
+              const displaySkills = showAllSkills || skillSearch.trim() || filteredSkills.length <= 24
+                ? filteredSkills
+                : filteredSkills.slice(0, 24);
+
+              return (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap gap-2" role="list" aria-label="Extracted skills">
+                    {displaySkills.length > 0 ? (
+                      displaySkills.map((skill, idx) => (
+                        <span
+                          key={idx}
+                          role="listitem"
+                          className={`inline-flex items-center gap-1.5 px-3 py-1 text-xs font-medium rounded-lg border transition ${
+                            isDark
+                              ? "text-emerald-300 bg-emerald-500/10 border-emerald-500/20 hover:border-emerald-500/40"
+                              : "text-emerald-800 bg-emerald-50 border-emerald-200 hover:border-emerald-300"
+                          }`}
+                        >
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                          <span>{skill}</span>
+                        </span>
+                      ))
+                    ) : rawSkillsList.length > 0 ? (
+                      <div
+                        className={`p-3 rounded-xl border text-xs w-full ${
+                          isDark
+                            ? "bg-slate-950/40 border-slate-800 text-slate-400"
+                            : "bg-slate-50 border-slate-200 text-slate-600"
+                        }`}
+                      >
+                        No skills matched &ldquo;{skillSearch}&rdquo;.
+                      </div>
+                    ) : (
+                      <div
+                        className={`p-3 rounded-xl border text-xs w-full ${
+                          isDark
+                            ? "bg-slate-950/40 border-slate-800 text-slate-400"
+                            : "bg-slate-50 border-slate-200 text-slate-600"
+                        }`}
+                      >
+                        No explicit technical skills recognized in this document. Add explicit tool and taxonomy keywords in your resume to ensure matching.
+                      </div>
+                    )}
+                  </div>
+
+                  {filteredSkills.length > 24 && !skillSearch.trim() && (
+                    <div className="pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setShowAllSkills((prev) => !prev)}
+                        className={`text-xs font-semibold px-3 py-1.5 rounded-lg border transition cursor-pointer ${
+                          isDark
+                            ? "bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700 hover:text-white"
+                            : "bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200"
+                        }`}
+                      >
+                        {showAllSkills
+                          ? "Show fewer skills (first 24)"
+                          : `Show all ${filteredSkills.length} extracted skills (${filteredSkills.length - 24} more)`}
+                      </button>
+                    </div>
+                  )}
                 </div>
-              ) : (
-                <div
-                  className={`p-3 rounded-xl border text-xs w-full ${
-                    isDark
-                      ? "bg-slate-950/40 border-slate-800 text-slate-400"
-                      : "bg-slate-50 border-slate-200 text-slate-600"
-                  }`}
-                >
-                  No explicit technical skills recognized in this document. Add explicit tool and taxonomy keywords in your resume to ensure matching.
-                </div>
-              )}
-            </div>
+              );
+            })()}
           </div>
 
           {/* Experience & Education Findings */}

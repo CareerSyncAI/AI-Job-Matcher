@@ -183,6 +183,16 @@ function RecruiterCandidatesContent() {
   const handleStatusTransition = async (candidate: CandidateCardDTO, targetStatus: ApplicationStatus) => {
     if (!canTransitionStatus(candidate.status, targetStatus) || savingApplicationId) return;
 
+    if (targetStatus === "rejected" || targetStatus === "hired") {
+      const actionName = targetStatus === "rejected" ? "reject this candidate" : "mark this candidate as hired";
+      if (
+        typeof window !== "undefined" &&
+        !window.confirm(`Are you sure you want to ${actionName}? This will advance the application status to ${targetStatus}.`)
+      ) {
+        return;
+      }
+    }
+
     setSavingApplicationId(candidate.application_id);
     setUploadFeedback(null);
     try {

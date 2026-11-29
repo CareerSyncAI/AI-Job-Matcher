@@ -162,6 +162,16 @@ function RecruiterPipelineContent() {
       return;
     }
 
+    if (newStage === "rejected" || newStage === "hired") {
+      const actionName = newStage === "rejected" ? "reject this candidate" : "mark this candidate as hired";
+      if (
+        typeof window !== "undefined" &&
+        !window.confirm(`Are you sure you want to ${actionName}? This will advance the candidate to ${newStage}.`)
+      ) {
+        return;
+      }
+    }
+
     setSavingApplicationId(cand.application_id);
     setStatusError(null);
     try {

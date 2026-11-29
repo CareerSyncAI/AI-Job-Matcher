@@ -60,26 +60,42 @@ interface ResumeRecord {
 }
 
 const PAGE_SIZE = 12;
+const FILTER_STORAGE_KEY = "careersync_jobs_filter_state";
+
+function getStoredFilterState() {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = sessionStorage.getItem(FILTER_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
 
 export default function JobsPage() {
   const { isDark } = useTheme();
   const { user } = useAuth();
   const lastRequestedResumeIdRef = useRef<string | null>(null);
+  const recommendationsCacheRef = useRef<Map<string, JobItem[]>>(new Map());
 
   const [jobs, setJobs] = useState<JobItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [jobsLoading, setJobsLoading] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
-  const [searchTerm, setSearchTerm] = useState("");
-  const [debouncedSearch, setDebouncedSearch] = useState("");
-  const [selectedCategory, setSelectedCategory] = useState("all");
-  const [selectedArrangement, setSelectedArrangement] = useState("all");
-  const [selectedExpLevel, setSelectedExpLevel] = useState("all");
-  const [sortBy, setSortBy] = useState<"recent" | "exp_asc" | "exp_desc" | "title">("recent");
+  const [searchTerm, setSearchTerm] = useState(() => getStoredFilterState()?.searchTerm || "");
+  const [debouncedSearch, setDebouncedSearch] = useState(() => getStoredFilterState()?.searchTerm || "");
+  const [selectedCategory, setSelectedCategory] = useState(() => getStoredFilterState()?.selectedCategory || "all");
+  const [selectedArrangement, setSelectedArrangement] = useState(() => getStoredFilterState()?.selectedArrangement || "all");
+  const [selectedExpLevel, setSelectedExpLevel] = useState(() => getStoredFilterState()?.selectedExpLevel || "all");
+  const [sortBy, setSortBy] = useState<"recent" | "exp_asc" | "exp_desc" | "title">(
+    () => getStoredFilterState()?.sortBy || "recent"
+  );
   const [currentPage, setCurrentPage] = useState(1);
   const [hasNextPage, setHasNextPage] = useState(false);
 
-  const [activeTab, setActiveTab] = useState<"directory" | "recommended">("directory");
+  const [activeTab, setActiveTab] = useState<"directory" | "recommended">(
+    () => getStoredFilterState()?.activeTab || "directory"
+  );
   const [recommendedJobs, setRecommendedJobs] = useState<JobItem[]>([]);
   const [recommendedLoading, setRecommendedLoading] = useState(false);
   const [recommendedError, setRecommendedError] = useState<string | null>(null);
@@ -95,6 +111,27 @@ export default function JobsPage() {
   } | null>(null);
   const [expandedJobId, setExpandedJobId] = useState<string | null>(null);
   const [applyingJobId, setApplyingJobId] = useState<string | null>(null);
+
+  // Persist filter selections to sessionStorage
+  useEffect(() => {
+    try {
+      if (typeof window !== "undefined") {
+        sessionStorage.setItem(
+          "careersync_job_filters",
+          JSON.stringify({
+            searchTerm,
+            selectedCategory,
+            selectedArrangement,
+            selectedExpLevel,
+            sortBy,
+            activeTab,
+          })
+        );
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+  }, [searchTerm, selectedCategory, selectedArrangement, selectedExpLevel, sortBy, activeTab]);
 
   // Debounce search input by 300ms to avoid overwhelming backend on keystrokes
   useEffect(() => {
@@ -292,6 +329,15 @@ export default function JobsPage() {
         setRecommendedJobs([]);
         return;
       }
+
+      // Fast-path client cache for A -> B -> A resume switching
+      if (reqResumeId && recommendationsCacheRef.current.has(reqResumeId)) {
+        const cached = recommendationsCacheRef.current.get(reqResumeId)!;
+        setRecommendedJobs(cached);
+        setRecommendedLoading(false);
+        return;
+      }
+
       setRecommendedLoading(true);
       setRecommendedError(null);
       try {
@@ -304,6 +350,9 @@ export default function JobsPage() {
         if (lastRequestedResumeIdRef.current !== reqResumeId) return;
 
         if (Array.isArray(res.data)) {
+          if (reqResumeId) {
+            recommendationsCacheRef.current.set(reqResumeId, res.data);
+          }
           setRecommendedJobs(res.data);
         } else {
           setRecommendedJobs([]);
@@ -343,6 +392,9 @@ export default function JobsPage() {
     }
     const reqResumeId = activeResume?.id || null;
     lastRequestedResumeIdRef.current = reqResumeId;
+    if (reqResumeId) {
+      recommendationsCacheRef.current.delete(reqResumeId);
+    }
     setRecommendedLoading(true);
     setRecommendedError(null);
     try {

@@ -87,6 +87,7 @@ export interface ParsedResumeData {
 
 export interface ResumeRecordSummary {
   id: string;
+  original_filename?: string;
   mime_type?: string;
   byte_size?: number;
   processing_status?: string;

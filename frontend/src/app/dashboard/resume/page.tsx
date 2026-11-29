@@ -90,7 +90,7 @@ export default function ResumePage() {
   // File Upload State (real progress from Axios only — no fake timers)
   const [isUploading, setIsUploading] = useState(false);
   const [uploadPercent, setUploadPercent] = useState<number | null>(null);
-  const [statusMsg, setStatusMsg] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const [statusMsg, setStatusMsg] = useState<{ type: "success" | "error" | "info"; text: string } | null>(null);
 
   // Resume List Loading & Error State
   const [isLoadingResume, setIsLoadingResume] = useState(true);
@@ -139,6 +139,10 @@ export default function ResumePage() {
       setStatusMsg(null);
       setActiveResumeId(record.id);
       await controllerRef.current?.applyResumeRecord(record);
+      setStatusMsg({
+        type: "success",
+        text: `Active resume set to ${record.original_filename || "selected document"}.`,
+      });
     },
     []
   );
@@ -157,14 +161,21 @@ export default function ResumePage() {
         await api.delete(`/resumes/${resumeId}`);
         const remaining = resumesList.filter((r) => r.id !== resumeId);
         setResumesList(remaining);
-        setStatusMsg({
-          type: "success",
-          text: "Resume deleted successfully.",
-        });
 
         if (uploadedResumeId === resumeId) {
-          const nextActive = resolveActiveResume(remaining, user?.id);
+          const nextActive = resolveActiveResume(remaining);
           await controllerRef.current?.applyResumeRecord(nextActive);
+          setStatusMsg({
+            type: "success",
+            text: nextActive
+              ? `Resume deleted. Active document switched to ${nextActive.original_filename || "next available resume"}.`
+              : "Resume deleted successfully. No resumes remaining.",
+          });
+        } else {
+          setStatusMsg({
+            type: "success",
+            text: "Resume deleted successfully.",
+          });
         }
       } catch (err: unknown) {
         const errorMsg = getApiErrorMessage(
@@ -179,7 +190,7 @@ export default function ResumePage() {
         setDeletingResumeId(null);
       }
     },
-    [resumesList, uploadedResumeId, user]
+    [resumesList, uploadedResumeId]
   );
 
   const fetchActiveResume = useCallback(async () => {
@@ -514,6 +525,10 @@ export default function ResumePage() {
                 ? isDark
                   ? "bg-rose-950/80 border-rose-800 text-rose-200"
                   : "bg-rose-50 border-rose-300 text-rose-900"
+                : statusMsg.type === "info"
+                ? isDark
+                  ? "bg-cyan-950/80 border-cyan-800 text-cyan-200"
+                  : "bg-cyan-50 border-cyan-300 text-cyan-900"
                 : isDark
                 ? "bg-emerald-950/80 border-emerald-800 text-emerald-200"
                 : "bg-emerald-50 border-emerald-300 text-emerald-900"
@@ -523,7 +538,7 @@ export default function ResumePage() {
               {statusMsg.type === "error" ? (
                 <IconAlertTriangle size={18} className="shrink-0 text-rose-500" />
               ) : (
-                <IconCheckCircle size={18} className="shrink-0 text-emerald-500" />
+                <IconCheckCircle size={18} className={`shrink-0 ${statusMsg.type === "info" ? "text-cyan-400" : "text-emerald-500"}`} />
               )}
               <p className="font-semibold text-sm">{statusMsg.text}</p>
             </div>

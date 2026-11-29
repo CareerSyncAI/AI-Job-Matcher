@@ -198,6 +198,22 @@ export default function RecruiterJobsPage() {
     }
   };
 
+  const handleCloseJobWithConfirmation = (jobId: string, jobTitle: string) => {
+    if (
+      typeof window !== "undefined" &&
+      !window.confirm(`Are you sure you want to close requisition "${jobTitle}"? Candidates will no longer be able to submit applications.`)
+    ) {
+      return;
+    }
+    void handleStatusChange(jobId, "closed");
+  };
+
+  const handleToggleSkillRequired = (name: string) => {
+    setSkillsList((prev) =>
+      prev.map((s) => (s.name === name ? { ...s, required: !s.required } : s))
+    );
+  };
+
   return (
     <div className="space-y-8 animate-fadeIn max-w-6xl mx-auto">
       {/* Header Banner */}
@@ -473,7 +489,7 @@ export default function RecruiterJobsPage() {
                       {isOpen && (
                         <button
                           type="button"
-                          onClick={() => handleStatusChange(job.id, "closed")}
+                          onClick={() => handleCloseJobWithConfirmation(job.id, job.title)}
                           className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 transition cursor-pointer"
                         >
                           Close
@@ -692,9 +708,14 @@ export default function RecruiterJobsPage() {
                         : "bg-slate-800 text-slate-300 border-slate-700"
                     }`}
                   >
-                    <span>
+                    <button
+                      type="button"
+                      onClick={() => handleToggleSkillRequired(skill.name)}
+                      className="hover:underline cursor-pointer text-left"
+                      title="Click to toggle Required vs Preferred"
+                    >
                       {skill.name} {skill.required ? "(Required)" : "(Preferred)"}
-                    </span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => handleRemoveSkill(skill.name)}

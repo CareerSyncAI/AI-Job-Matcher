@@ -185,6 +185,11 @@ export default function CandidateApplicationsPage() {
           label: getApplicationStatusLabel(s),
           bg: "bg-slate-500/10 text-slate-400 border-slate-500/20",
         };
+      case "withdrawn":
+        return {
+          label: "Withdrawn",
+          bg: "bg-slate-500/10 text-slate-400 border-slate-500/20",
+        };
       case "new":
       default:
         return {
@@ -194,11 +199,31 @@ export default function CandidateApplicationsPage() {
     }
   };
 
+  const getNextActionAdvice = (status: string, isJobClosed?: boolean) => {
+    if (isJobClosed) {
+      return { message: "This requisition has closed.", tip: "You can explore other open requisitions matching your skillset." };
+    }
+    const s = status?.toLowerCase();
+    switch (s) {
+      case "new": return { message: "Application submitted and queued for recruiter screening.", tip: "Ensure your active resume in Resume Studio showcases your strongest qualifications." };
+      case "under_review": return { message: "A recruiter is currently evaluating your qualifications.", tip: "Inspect your Match Results to prepare for potential screening conversations." };
+      case "shortlisted": return { message: "Shortlisted! The hiring team has highlighted your profile.", tip: "Expect communication regarding scheduling an interview." };
+      case "interviewing": return { message: "Interview process in progress.", tip: "Review the required and preferred skills in the job requisition." };
+      case "offered": return { message: "Offer extended! Coordinate with the recruiting team.", tip: "Review offer details and terms with your hiring contact." };
+      case "hired": return { message: "Congratulations! You have been hired for this role.", tip: "Welcome to the team!" };
+      case "rejected": return { message: "Not selected for this requisition.", tip: "Browse other open positions in the Job Directory that align with your background." };
+      case "withdrawn": return { message: "Application was withdrawn.", tip: "You can apply to other open positions anytime." };
+      default: return { message: "Application active in hiring pipeline." };
+    }
+  };
+
   const filteredApps = applications.filter((app) => {
     const s = app.status?.toLowerCase();
-    if (activeFilter === "ACTIVE" && (s === "rejected" || s === "hired")) return false;
+    if (activeFilter === "ACTIVE" && (s === "rejected" || s === "hired" || s === "withdrawn")) return false;
     if (activeFilter === "UNDER_REVIEW" && s !== "under_review") return false;
     if (activeFilter === "SHORTLISTED" && s !== "shortlisted") return false;
+    if (activeFilter === "INTERVIEWING" && s !== "interviewing") return false;
+    if (activeFilter === "ARCHIVED" && s !== "rejected" && s !== "hired" && s !== "withdrawn") return false;
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
       const matchTitle = app.job_title?.toLowerCase().includes(q);
@@ -321,6 +346,8 @@ export default function CandidateApplicationsPage() {
             { key: "ACTIVE", label: "Active" },
             { key: "UNDER_REVIEW", label: "Reviewed" },
             { key: "SHORTLISTED", label: "Shortlisted" },
+            { key: "INTERVIEWING", label: "Interviewing" },
+            { key: "ARCHIVED", label: "Archived" },
           ].map((f) => (
             <button
               key={f.key}
@@ -526,6 +553,90 @@ export default function CandidateApplicationsPage() {
                       </Link>
                     </div>
                   </div>
+
+                  {/* Application Progression Pipeline & Candidate Action Guidance */}
+                  {(() => {
+                    const normStatus = app.status?.toLowerCase();
+                    const isTerminalNegative = normStatus === "rejected" || normStatus === "withdrawn";
+                    const isHired = normStatus === "hired" || normStatus === "offered";
+                    const stagesList = ["new", "under_review", "shortlisted", "interviewing", isHired ? "hired" : isTerminalNegative ? normStatus : "decision"];
+                    const stageLabels: Record<string, string> = {
+                      new: "Applied",
+                      under_review: "Under Review",
+                      shortlisted: "Shortlisted",
+                      interviewing: "Interviewing",
+                      hired: "Hired / Offered",
+                      decision: "Decision",
+                      rejected: "Rejected",
+                      withdrawn: "Withdrawn",
+                    };
+
+                    const currentIdx = normStatus === "rejected" || normStatus === "withdrawn"
+                      ? 4
+                      : normStatus === "hired" || normStatus === "offered"
+                      ? 4
+                      : normStatus === "interviewing"
+                      ? 3
+                      : normStatus === "shortlisted"
+                      ? 2
+                      : normStatus === "under_review"
+                      ? 1
+                      : 0;
+
+                    const actionAdvice = getNextActionAdvice(normStatus, app.is_job_closed);
+
+                    return (
+                      <div className={`p-4 rounded-xl border space-y-3 ${
+                        isDark ? "bg-slate-950/60 border-slate-800/80" : "bg-slate-50 border-slate-200"
+                      }`}>
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                            Progression Pipeline
+                          </span>
+                          <span className={`text-xs font-medium ${
+                            isTerminalNegative ? "text-rose-400" : isHired ? "text-emerald-400" : "text-emerald-500"
+                          }`}>
+                            {actionAdvice.message}
+                          </span>
+                        </div>
+
+                        {/* Progression Stepper */}
+                        <div className="flex items-center justify-between relative pt-1">
+                          <div className={`absolute top-3.5 left-4 right-4 h-0.5 -z-0 ${
+                            isDark ? "bg-slate-800" : "bg-slate-200"
+                          }`} />
+                          {stagesList.map((stgKey, sIdx) => {
+                            const isPast = sIdx < currentIdx;
+                            const isCurrent = sIdx === currentIdx;
+                            const isFail = isCurrent && isTerminalNegative;
+
+                            return (
+                              <div key={stgKey} className="flex flex-col items-center z-10 space-y-1">
+                                <div className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold transition-all ${
+                                  isFail
+                                    ? "bg-rose-500 text-white ring-4 ring-rose-500/20"
+                                    : isCurrent
+                                    ? "bg-emerald-500 text-white ring-4 ring-emerald-500/20 shadow-md"
+                                    : isPast
+                                    ? "bg-emerald-600 text-white"
+                                    : isDark
+                                    ? "bg-slate-800 text-slate-500"
+                                    : "bg-slate-200 text-slate-400"
+                                }`}>
+                                  {isPast ? "✓" : isFail ? "✕" : sIdx + 1}
+                                </div>
+                                <span className={`text-[10px] font-medium hidden sm:block ${
+                                  isCurrent ? (isFail ? "text-rose-400 font-bold" : "text-emerald-400 font-bold") : "text-slate-400"
+                                }`}>
+                                  {stageLabels[stgKey] || stgKey}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   {app.status_history && app.status_history.length > 0 && (
                     <div className={`border-t pt-3 ${isDark ? "border-slate-800" : "border-slate-200"}`}>
