@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, Suspense } from "react";
+import React, { useState, useEffect, useRef, Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import api, { getApiErrorMessage } from "@/lib/api";
@@ -83,6 +83,64 @@ function RecruiterPipelineContent() {
   const [savingNote, setSavingNote] = useState(false);
   const [savingApplicationId, setSavingApplicationId] = useState<string | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
+
+  const boardRef = useRef<HTMLDivElement>(null);
+  const [isDragging, setIsDragging] = useState(false);
+  const [startX, setStartX] = useState(0);
+  const [scrollLeftState, setScrollLeftState] = useState(0);
+
+  // Wheel horizontal scrolling: translate mouse-wheel vertical scroll into smooth horizontal scroll
+  useEffect(() => {
+    const el = boardRef.current;
+    if (!el) return;
+
+    const onWheel = (e: WheelEvent) => {
+      // If user is scrolling vertically and not holding Shift, convert vertical wheel to horizontal
+      if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+        const maxScroll = el.scrollWidth - el.clientWidth;
+        if (maxScroll <= 0) return;
+
+        const atLeft = el.scrollLeft <= 0;
+        const atRight = el.scrollLeft >= maxScroll - 1;
+
+        if ((e.deltaY > 0 && !atRight) || (e.deltaY < 0 && !atLeft)) {
+          e.preventDefault();
+          el.scrollLeft += e.deltaY * 0.9;
+        }
+      }
+    };
+
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => {
+      el.removeEventListener("wheel", onWheel);
+    };
+  }, [candidates]);
+
+  const scrollBoard = (direction: "left" | "right") => {
+    if (!boardRef.current) return;
+    const offset = direction === "left" ? -320 : 320;
+    boardRef.current.scrollBy({ left: offset, behavior: "smooth" });
+  };
+
+  const handleMouseDown = (e: React.MouseEvent) => {
+    const target = e.target as HTMLElement;
+    if (target.closest("button, select, input, a, [data-card]")) return;
+    setIsDragging(true);
+    setStartX(e.pageX - (boardRef.current?.offsetLeft || 0));
+    setScrollLeftState(boardRef.current?.scrollLeft || 0);
+  };
+
+  const handleMouseMove = (e: React.MouseEvent) => {
+    if (!isDragging || !boardRef.current) return;
+    e.preventDefault();
+    const x = e.pageX - (boardRef.current.offsetLeft || 0);
+    const walk = (x - startX) * 1.3;
+    boardRef.current.scrollLeft = scrollLeftState - walk;
+  };
+
+  const handleMouseUpOrLeave = () => {
+    setIsDragging(false);
+  };
 
   // Fetch recruiter's jobs
   useEffect(() => {
@@ -282,18 +340,50 @@ function RecruiterPipelineContent() {
         </div>
       </div>
 
-      {/* Recruiter Evaluation Transparency Notice */}
+      {/* Recruiter Evaluation Transparency Notice & Board Scroll Navigation */}
       <div
-        className={`p-4 rounded-xl border text-xs flex items-center justify-between gap-3 ${
+        className={`p-3.5 px-4 rounded-xl border text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
           isDark
             ? "bg-slate-900/60 border-slate-800 text-slate-300"
             : "bg-slate-50 border-slate-200 text-slate-700"
         }`}
       >
-        <p>
+        <p className="flex-1">
           <span className="font-semibold text-emerald-500">Algorithmic Compatibility Index: </span>
           Scores represent automated coverage of specified job skills and qualifications. Final hiring decisions rest with the hiring committee.
         </p>
+
+        <div className="flex items-center gap-2 self-end sm:self-auto shrink-0">
+          <span className={`text-[11px] font-medium hidden sm:inline ${isDark ? "text-slate-400" : "text-slate-500"}`}>
+            Scroll Stages:
+          </span>
+          <button
+            type="button"
+            onClick={() => scrollBoard("left")}
+            title="Scroll stages left"
+            aria-label="Scroll stages left"
+            className={`p-1.5 px-3 rounded-lg border text-xs font-bold transition flex items-center gap-1 cursor-pointer ${
+              isDark
+                ? "bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-200"
+                : "bg-white hover:bg-slate-100 border-slate-300 text-slate-700 shadow-xs"
+            }`}
+          >
+            ← Prev
+          </button>
+          <button
+            type="button"
+            onClick={() => scrollBoard("right")}
+            title="Scroll stages right"
+            aria-label="Scroll stages right"
+            className={`p-1.5 px-3 rounded-lg border text-xs font-bold transition flex items-center gap-1 cursor-pointer ${
+              isDark
+                ? "bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-200"
+                : "bg-white hover:bg-slate-100 border-slate-300 text-slate-700 shadow-xs"
+            }`}
+          >
+            Next →
+          </button>
+        </div>
       </div>
 
       {/* Kanban Board Columns */}
@@ -337,7 +427,16 @@ function RecruiterPipelineContent() {
               </button>
             </div>
           )}
-          <div className="flex gap-4 overflow-x-auto pb-6 pt-1 items-start min-h-[580px]">
+          <div
+            ref={boardRef}
+            onMouseDown={handleMouseDown}
+            onMouseMove={handleMouseMove}
+            onMouseUp={handleMouseUpOrLeave}
+            onMouseLeave={handleMouseUpOrLeave}
+            className={`flex gap-4 overflow-x-auto pb-6 pt-1 items-start min-h-[580px] kanban-scroll scroll-smooth ${
+              isDragging ? "cursor-grabbing" : "cursor-grab"
+            }`}
+          >
             {STAGES.map((col) => {
               const stageCandidates = candidates.filter((c) => {
                 const statusNormalized = (c.status || "new").toLowerCase();
@@ -352,7 +451,9 @@ function RecruiterPipelineContent() {
                   }`}
                 >
                   {/* Column Header */}
-                  <div className={`p-3.5 px-4 border-b flex items-center justify-between ${isDark ? "border-slate-800" : "border-slate-200"}`}>
+                  <div className={`p-3.5 px-4 border-b flex items-center justify-between sticky top-0 z-10 rounded-t-2xl backdrop-blur-md ${
+                    isDark ? "bg-slate-900/95 border-slate-800" : "bg-slate-50/95 border-slate-200"
+                  }`}>
                     <div className="flex items-center gap-2">
                       <span className={`w-2.5 h-2.5 rounded-full border-2 ${col.color.split(" ")[0]}`} />
                       <h3 className={`text-xs font-bold tracking-wide uppercase ${isDark ? "text-slate-200" : "text-slate-900"}`}>{col.title}</h3>
@@ -380,6 +481,7 @@ function RecruiterPipelineContent() {
                         return (
                           <div
                             key={cand.application_id}
+                            data-card="true"
                             onClick={() => setSelectedCandidate(cand)}
                             className={`p-4 rounded-xl border transition-all cursor-pointer space-y-3 hover:shadow-md ${
                               isDark

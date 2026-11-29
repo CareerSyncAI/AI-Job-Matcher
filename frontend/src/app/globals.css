@@ -366,3 +366,33 @@ body {
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
+
+/* Kanban Horizontal Scrollbar Styling */
+.kanban-scroll::-webkit-scrollbar {
+  height: 10px;
+}
+.kanban-scroll::-webkit-scrollbar-track {
+  background: rgba(15, 23, 42, 0.4);
+  border-radius: 9999px;
+  margin: 0 4px;
+}
+.kanban-scroll::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.45);
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+.kanban-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(16, 185, 129, 0.7);
+  background-clip: content-box;
+}
+
+html.light .kanban-scroll::-webkit-scrollbar-track {
+  background: rgba(226, 232, 240, 0.8);
+}
+html.light .kanban-scroll::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.6);
+}
+html.light .kanban-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(5, 150, 105, 0.7);
+}

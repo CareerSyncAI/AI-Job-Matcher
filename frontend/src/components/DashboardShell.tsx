@@ -407,7 +407,13 @@ export const DashboardShell: React.FC<{ children: React.ReactNode }> = ({
         </header>
 
         {/* Dynamic Page Content */}
-        <main className="flex-1 p-4 sm:p-8 max-w-7xl w-full mx-auto">{children}</main>
+        <main
+          className={`flex-1 p-4 sm:p-8 w-full mx-auto ${
+            pathname?.includes("/pipeline") ? "max-w-[1700px]" : "max-w-7xl"
+          }`}
+        >
+          {children}
+        </main>
       </div>
     </div>
   );
