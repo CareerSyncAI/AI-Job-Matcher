@@ -25,12 +25,17 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     access_token_minutes: int = Field(default=15, ge=5, le=60)
     refresh_token_days: int = Field(default=14, ge=1, le=30)
-    cors_origins: list[str] | str = ["http://localhost:3000"]
+    cors_origins: list[str] | str = [
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+        "http://localhost:8000",
+        "http://127.0.0.1:8000",
+    ]
     upload_directory: Path = Path("../career-sync-storage/uploads")
     max_upload_bytes: int = 10 * 1024 * 1024
     secure_cookies: bool = False
     enable_worker: bool = False
-    auto_seed_demo_data: bool = False
+    auto_seed_demo_data: bool = True
     ai_service_url: str = "http://localhost:8001"
     ai_service_api_key: str = "careersync-internal-ai-service-key-dev"
     semantic_matcher: str = "baseline"

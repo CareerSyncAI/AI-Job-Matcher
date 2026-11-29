@@ -71,8 +71,8 @@ if %errorlevel% neq 0 (
     exit /b 1
 )
 
-echo [INFO] Starting FastAPI Uvicorn server on http://127.0.0.1:8000 ...
-python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+echo [INFO] Starting FastAPI Uvicorn server on port 8000 (0.0.0.0)...
+python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
 
 if %errorlevel% neq 0 (
     echo.
