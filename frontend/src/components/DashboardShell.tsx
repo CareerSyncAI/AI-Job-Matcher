@@ -104,6 +104,7 @@ export const DashboardShell: React.FC<{ children: React.ReactNode }> = ({
 
       {/* Sidebar */}
       <aside
+        aria-label="Sidebar navigation"
         className={`fixed inset-y-0 left-0 z-40 w-64 backdrop-blur-xl border-r flex flex-col transition-all duration-300 lg:translate-x-0 ${
           isDark
             ? "bg-slate-900/95 border-slate-800 text-slate-100"
@@ -116,7 +117,7 @@ export const DashboardShell: React.FC<{ children: React.ReactNode }> = ({
             isDark ? "border-slate-800" : "border-slate-200"
           }`}
         >
-          <Link href="/dashboard" className="flex items-center gap-2 group min-w-0">
+          <Link href="/dashboard" className="flex items-center gap-2 group min-w-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 rounded-lg">
             <CareerSyncBrand size={28} showTagline={false} isLight={!isDark} />
           </Link>
           <div className="flex items-center gap-1.5 shrink-0">
@@ -130,7 +131,7 @@ export const DashboardShell: React.FC<{ children: React.ReactNode }> = ({
             <button
               type="button"
               onClick={() => setSidebarOpen(false)}
-              className={`lg:hidden p-1.5 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800 transition cursor-pointer`}
+              className={`lg:hidden p-1.5 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800 transition cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400`}
               aria-label="Close navigation sidebar"
             >
               <IconX size={18} />
@@ -139,7 +140,7 @@ export const DashboardShell: React.FC<{ children: React.ReactNode }> = ({
         </div>
 
         {/* Navigation items */}
-        <nav className="flex-1 overflow-y-auto py-5 px-3 space-y-1.5">
+        <nav aria-label="Main navigation" className="flex-1 overflow-y-auto py-5 px-3 space-y-1.5">
           {navItems.map((item) => {
             const isActive = pathname === item.href;
             const Icon = item.icon;
@@ -148,7 +149,7 @@ export const DashboardShell: React.FC<{ children: React.ReactNode }> = ({
                 key={item.href}
                 href={item.href}
                 onClick={() => setSidebarOpen(false)}
-                className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-all ${
+                className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
                   isActive
                     ? "bg-[#059669] text-white shadow-md shadow-emerald-600/20"
                     : isDark

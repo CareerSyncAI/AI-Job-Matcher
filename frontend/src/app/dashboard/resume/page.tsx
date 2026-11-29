@@ -1,9 +1,11 @@
 "use client";
 
 import React, { useState, useRef, useEffect, useCallback } from "react";
+import Link from "next/link";
 import api, { getApiErrorMessage } from "@/lib/api";
 import { useTheme } from "@/lib/theme";
 import { useAuth } from "@/lib/auth";
+import { resolveActiveResume, setActiveResumeId } from "@/lib/activeResume";
 import { ProtectedRoute } from "@/components/ProtectedRoute";
 import { AnalysisPipeline } from "@/components/AnalysisPipeline";
 import { ResumeStudioResults } from "@/components/ResumeStudioResults";
@@ -25,6 +27,7 @@ import {
   IconCheckCircle,
   IconAlertTriangle,
 } from "@/components/Icons";
+import { SkeletonCard } from "@/components/SkeletonLoader";
 
 const POLL_INTERVAL_MS = 1600;
 
@@ -87,11 +90,13 @@ export default function ResumePage() {
   // File Upload State (real progress from Axios only — no fake timers)
   const [isUploading, setIsUploading] = useState(false);
   const [uploadPercent, setUploadPercent] = useState<number | null>(null);
-  const [statusMsg, setStatusMsg] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const [statusMsg, setStatusMsg] = useState<{ type: "success" | "error" | "info"; text: string } | null>(null);
 
   // Resume List Loading & Error State
   const [isLoadingResume, setIsLoadingResume] = useState(true);
   const [resumeListError, setResumeListError] = useState<string | null>(null);
+  const [resumesList, setResumesList] = useState<ResumeRecordSummary[]>([]);
+  const [deletingResumeId, setDeletingResumeId] = useState<string | null>(null);
 
   // Backend-Driven Analysis Pipeline State (managed by ResumeStudioLifecycleController)
   const [lifecycle, setLifecycle] = useState<ResumeStudioLifecycleSnapshot>({
@@ -129,17 +134,79 @@ export default function ResumePage() {
     void controllerRef.current?.recoverLatestStatus();
   }, []);
 
+  const handleSelectResume = useCallback(
+    async (record: ResumeRecordSummary) => {
+      setStatusMsg(null);
+      setActiveResumeId(record.id);
+      await controllerRef.current?.applyResumeRecord(record);
+      setStatusMsg({
+        type: "success",
+        text: `Active resume set to ${record.original_filename || "selected document"}.`,
+      });
+    },
+    []
+  );
+
+  const handleDeleteResume = useCallback(
+    async (resumeId: string) => {
+      if (
+        typeof window !== "undefined" &&
+        !window.confirm("Are you sure you want to delete this resume? This action cannot be undone.")
+      ) {
+        return;
+      }
+      setDeletingResumeId(resumeId);
+      setStatusMsg(null);
+      try {
+        await api.delete(`/resumes/${resumeId}`);
+        const remaining = resumesList.filter((r) => r.id !== resumeId);
+        setResumesList(remaining);
+
+        if (uploadedResumeId === resumeId) {
+          const nextActive = resolveActiveResume(remaining);
+          await controllerRef.current?.applyResumeRecord(nextActive);
+          setStatusMsg({
+            type: "success",
+            text: nextActive
+              ? `Resume deleted. Active document switched to ${nextActive.original_filename || "next available resume"}.`
+              : "Resume deleted successfully. No resumes remaining.",
+          });
+        } else {
+          setStatusMsg({
+            type: "success",
+            text: "Resume deleted successfully.",
+          });
+        }
+      } catch (err: unknown) {
+        const errorMsg = getApiErrorMessage(
+          err,
+          "Failed to delete resume. Resumes associated with submitted job applications or active processing cannot be deleted."
+        );
+        setStatusMsg({
+          type: "error",
+          text: errorMsg,
+        });
+      } finally {
+        setDeletingResumeId(null);
+      }
+    },
+    [resumesList, uploadedResumeId]
+  );
+
   const fetchActiveResume = useCallback(async () => {
     setIsLoadingResume(true);
     setResumeListError(null);
     controllerRef.current?.setLoading();
     try {
       const res = await api.get("/profile/resumes");
-      if (Array.isArray(res.data) && res.data.length > 0) {
-        await controllerRef.current?.applyResumeRecord(
-          res.data[0] as ResumeRecordSummary
-        );
+      const list = Array.isArray(res.data) ? (res.data as ResumeRecordSummary[]) : [];
+      setResumesList(list);
+
+      if (list.length > 0) {
+        const preferred = resolveActiveResume(list, user?.id);
+        await controllerRef.current?.applyResumeRecord(preferred);
       } else if (Array.isArray(res.data)) {
+        resolveActiveResume([], user?.id);
         await controllerRef.current?.applyResumeRecord(null);
       } else {
         await controllerRef.current?.applyResumeRecord(null);
@@ -158,7 +225,7 @@ export default function ResumePage() {
     } finally {
       setIsLoadingResume(false);
     }
-  }, []);
+  }, [user]);
 
   useEffect(() => {
     const controller = new ResumeStudioLifecycleController({
@@ -229,11 +296,14 @@ export default function ResumePage() {
       try {
         const res = await api.get("/profile/resumes");
         if (!isMounted) return;
-        if (Array.isArray(res.data) && res.data.length > 0) {
-          await controller.applyResumeRecord(
-            res.data[0] as ResumeRecordSummary
-          );
+        const list = Array.isArray(res.data) ? (res.data as ResumeRecordSummary[]) : [];
+        setResumesList(list);
+
+        if (list.length > 0) {
+          const preferred = resolveActiveResume(list);
+          await controller.applyResumeRecord(preferred);
         } else if (Array.isArray(res.data)) {
+          resolveActiveResume([]);
           await controller.applyResumeRecord(null);
         } else {
           await controller.applyResumeRecord(null);
@@ -306,6 +376,12 @@ export default function ResumePage() {
       });
 
       const uploadedRecord = (res.data || null) as ResumeRecordSummary | null;
+      if (uploadedRecord) {
+        setResumesList((prev) => [uploadedRecord, ...prev.filter((r) => r.id !== uploadedRecord.id)]);
+        if (uploadedRecord.id) {
+          setActiveResumeId(uploadedRecord.id);
+        }
+      }
       await controllerRef.current?.applyResumeRecord(uploadedRecord);
 
       if (uploadedRecord && derivePhaseFromResumeRecord(uploadedRecord) === "ready_for_analysis") {
@@ -378,29 +454,39 @@ export default function ResumePage() {
                 Upload and validate your CV, explicitly run backend AI analysis, and review grounded ATS compatibility and extracted skills.
               </p>
             </div>
-            <span
-              className={`px-3 py-1.5 rounded-xl text-xs font-semibold self-start sm:self-center border ${
-                isDemoPreview
-                  ? "bg-amber-500/10 text-amber-500 border-amber-500/20"
+
+            <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
+              <span
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold border ${
+                  isDemoPreview
+                    ? "bg-amber-500/10 text-amber-500 border-amber-500/20"
+                    : isLoadingResume
+                    ? "bg-slate-500/10 text-slate-400 border-slate-500/20"
+                    : resumeListError
+                    ? "bg-rose-500/10 text-rose-500 border-rose-500/20"
+                    : uploadedResumeId
+                    ? "bg-emerald-500/10 text-emerald-500 border-emerald-500/20"
+                    : "bg-slate-500/10 text-slate-400 border-slate-500/20"
+                }`}
+              >
+                {isDemoPreview
+                  ? "Demo Preview (Static Fixture)"
                   : isLoadingResume
-                  ? "bg-slate-500/10 text-slate-400 border-slate-500/20"
+                  ? "Loading Status..."
                   : resumeListError
-                  ? "bg-rose-500/10 text-rose-500 border-rose-500/20"
+                  ? "Connection / Server Error"
                   : uploadedResumeId
-                  ? "bg-emerald-500/10 text-emerald-500 border-emerald-500/20"
-                  : "bg-slate-500/10 text-slate-400 border-slate-500/20"
-              }`}
-            >
-              {isDemoPreview
-                ? "Demo Preview (Static Fixture)"
-                : isLoadingResume
-                ? "Loading Status..."
-                : resumeListError
-                ? "Connection / Server Error"
-                : uploadedResumeId
-                ? "✓ Active Resume on File"
-                : "No Resume Uploaded"}
-            </span>
+                  ? "✓ Active Resume on File"
+                  : "No Resume Uploaded"}
+              </span>
+
+              <Link
+                href="/dashboard/jobs"
+                className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-500 text-slate-950 hover:bg-emerald-400 transition"
+              >
+                Find Jobs →
+              </Link>
+            </div>
           </div>
         </div>
 
@@ -439,6 +525,10 @@ export default function ResumePage() {
                 ? isDark
                   ? "bg-rose-950/80 border-rose-800 text-rose-200"
                   : "bg-rose-50 border-rose-300 text-rose-900"
+                : statusMsg.type === "info"
+                ? isDark
+                  ? "bg-cyan-950/80 border-cyan-800 text-cyan-200"
+                  : "bg-cyan-50 border-cyan-300 text-cyan-900"
                 : isDark
                 ? "bg-emerald-950/80 border-emerald-800 text-emerald-200"
                 : "bg-emerald-50 border-emerald-300 text-emerald-900"
@@ -448,7 +538,7 @@ export default function ResumePage() {
               {statusMsg.type === "error" ? (
                 <IconAlertTriangle size={18} className="shrink-0 text-rose-500" />
               ) : (
-                <IconCheckCircle size={18} className="shrink-0 text-emerald-500" />
+                <IconCheckCircle size={18} className={`shrink-0 ${statusMsg.type === "info" ? "text-cyan-400" : "text-emerald-500"}`} />
               )}
               <p className="font-semibold text-sm">{statusMsg.text}</p>
             </div>
@@ -463,12 +553,110 @@ export default function ResumePage() {
           </div>
         )}
 
+        {/* Multiple Resumes Archive & Active Selection */}
+        {resumesList.length > 0 && (
+          <div
+            className={`p-5 rounded-2xl border space-y-3 ${
+              isDark ? "bg-slate-900/60 border-slate-800" : "bg-white border-slate-200 shadow-xs"
+            }`}
+          >
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-bold">Uploaded Resumes Archive</h3>
+                <p className={`text-xs ${isDark ? "text-slate-400" : "text-slate-600"}`}>
+                  You have {resumesList.length} resume{resumesList.length > 1 ? "s" : ""} on file. Choose which resume is active for ATS analysis and applications, or manage documents.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white transition cursor-pointer"
+              >
+                + Upload New
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 pt-1">
+              {resumesList.map((r, idx) => {
+                const isActive = r.id === uploadedResumeId;
+                const sizeKb = r.byte_size ? Math.round(r.byte_size / 1024) : 0;
+                const uploadDate = r.uploaded_at ? new Date(r.uploaded_at).toLocaleDateString() : "Recent";
+
+                return (
+                  <div
+                    key={r.id}
+                    className={`p-3.5 rounded-xl border transition flex flex-col justify-between gap-2 ${
+                      isActive
+                        ? isDark
+                          ? "bg-emerald-950/30 border-emerald-500/50 ring-1 ring-emerald-500/30"
+                          : "bg-emerald-50 border-emerald-300 ring-1 ring-emerald-400"
+                        : isDark
+                        ? "bg-slate-950/60 border-slate-800 hover:border-slate-700"
+                        : "bg-slate-50 border-slate-200 hover:border-slate-300"
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-xs font-mono">
+                          Resume #{resumesList.length - idx}
+                        </span>
+                        {isActive ? (
+                          <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+                            Active
+                          </span>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded text-[10px] font-medium bg-slate-800 text-slate-400">
+                            {r.processing_status}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-slate-400 mt-1">
+                        {r.mime_type?.includes("pdf") ? "PDF Document" : "Word Document"} • {sizeKb} KB
+                      </p>
+                      <p className="text-[10px] text-slate-500">Uploaded: {uploadDate}</p>
+                    </div>
+
+                    <div className="flex items-center gap-2 mt-2">
+                      {!isActive && (
+                        <button
+                          type="button"
+                          onClick={() => void handleSelectResume(r)}
+                          className="flex-1 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 transition cursor-pointer"
+                        >
+                          Set as Active
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteResume(r.id)}
+                        disabled={deletingResumeId === r.id || r.processing_status === "processing"}
+                        aria-label={`Delete resume #${resumesList.length - idx}`}
+                        className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                          isActive ? "w-full" : ""
+                        } ${
+                          isDark
+                            ? "bg-rose-500/10 text-rose-400 hover:bg-rose-500/20 border border-rose-500/20"
+                            : "bg-rose-50 text-rose-600 hover:bg-rose-100 border border-rose-200"
+                        } ${
+                          deletingResumeId === r.id ? "opacity-50 cursor-not-allowed" : ""
+                        }`}
+                      >
+                        {deletingResumeId === r.id ? "Deleting..." : "Delete"}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* Hidden native file input */}
         <input
           ref={fileInputRef}
           type="file"
           accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-          onChange={handleFileChange}
+          onChange={(e) => void handleFileChange(e)}
           disabled={isUploading}
           className="hidden"
           aria-label="Upload resume file"
@@ -518,7 +706,7 @@ export default function ResumePage() {
                 ? `Uploading Resume (${uploadPercent}%)`
                 : "Uploading Resume to Backend..."
               : uploadedResumeId
-              ? "Click or press Enter to replace your active resume (PDF, DOCX)"
+              ? "Click or press Enter to upload or replace active resume (PDF, DOCX)"
               : "Click or press Enter to upload your resume (PDF or DOCX)"}
           </h3>
           <p className={`text-xs mt-1.5 ${isDark ? "text-slate-400" : "text-slate-500"}`}>
@@ -557,15 +745,28 @@ export default function ResumePage() {
         {/* Primary Content Area by State */}
         {isLoadingResume && !isDemoPreview ? (
           <div
-            className={`p-10 rounded-2xl border text-center ${
-              isDark
-                ? "bg-slate-900/60 border-slate-800 text-slate-400"
-                : "bg-white border-slate-200 text-slate-500 shadow-sm"
-            }`}
+            role="status"
+            aria-busy="true"
+            aria-label="Checking resume status..."
+            className="space-y-4"
           >
-            <span className="text-sm font-semibold">
-              Checking for candidate resume on file...
-            </span>
+            <div
+              className={`p-6 sm:p-8 rounded-2xl border ${
+                isDark
+                  ? "bg-slate-900/60 border-slate-800 text-slate-400"
+                  : "bg-white border-slate-200 text-slate-500 shadow-sm"
+              }`}
+            >
+              <div className="flex items-center gap-4">
+                <div className="w-10 h-10 rounded-full border-2 border-emerald-500/20 border-t-emerald-500 animate-spin shrink-0" />
+                <div className="space-y-1.5 flex-1">
+                  <div className={`h-4 w-48 rounded-md ${isDark ? "bg-slate-800" : "bg-slate-200"} motion-safe:animate-pulse`} />
+                  <div className={`h-3 w-72 rounded-md ${isDark ? "bg-slate-800/60" : "bg-slate-200/60"} motion-safe:animate-pulse`} />
+                </div>
+              </div>
+            </div>
+            <SkeletonCard isDark={isDark} />
+            <span className="sr-only">Checking for candidate resume on file...</span>
           </div>
         ) : resumeListError && !isDemoPreview ? (
           <div

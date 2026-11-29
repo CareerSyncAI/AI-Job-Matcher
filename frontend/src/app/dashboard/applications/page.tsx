@@ -1,18 +1,20 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import api, { getApiErrorMessage } from "@/lib/api";
 import { getApplicationStatusLabel } from "@/lib/applicationStatus";
 import { useTheme } from "@/lib/theme";
 import { useAuth } from "@/lib/auth";
 import { ProtectedRoute } from "@/components/ProtectedRoute";
+import { SkeletonCard, SkeletonDashboardMetric } from "@/components/SkeletonLoader";
 import {
   IconTarget,
   IconBriefcase,
   IconBuilding,
   IconMapPin,
   IconSearch,
+  IconAlertTriangle,
 } from "@/components/Icons";
 
 interface ApplicationStatusHistoryItem {
@@ -35,6 +37,18 @@ interface ApplicationItem {
   match_score?: number;
 }
 
+function safeFormatDate(dateStr?: string | null): string {
+  if (!dateStr) return "Recently";
+  const d = new Date(dateStr);
+  return Number.isNaN(d.getTime()) ? "Recently" : d.toLocaleDateString();
+}
+
+function safeFormatDateTime(dateStr?: string | null): string {
+  if (!dateStr) return "Recently";
+  const d = new Date(dateStr);
+  return Number.isNaN(d.getTime()) ? "Recently" : d.toLocaleString();
+}
+
 export default function CandidateApplicationsPage() {
   const { isDark } = useTheme();
   const { user } = useAuth();
@@ -44,57 +58,111 @@ export default function CandidateApplicationsPage() {
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [activeFilter, setActiveFilter] = useState<string>("ALL");
   const [searchQuery, setSearchQuery] = useState("");
+  const [refreshKey, setRefreshKey] = useState(0);
+
+  const handleRefresh = useCallback(() => {
+    setLoading(true);
+    setRefreshKey((k) => k + 1);
+  }, []);
 
   useEffect(() => {
     if (user && user.role !== "candidate" && user.role !== "admin") {
       return;
     }
 
-    const fetchApps = async () => {
-      try {
-        setLoading(true);
-        const res = await api.get("/applications/me");
-        const appsData = Array.isArray(res.data) ? res.data : [];
+    const controller = new AbortController();
+    const signal = controller.signal;
 
-        // Enrich with job titles where possible
-        const enriched = await Promise.all(
-          appsData.map(async (app: ApplicationItem) => {
+    const loadData = async () => {
+      setFetchError(null);
+      try {
+        const res = await api.get("/applications/me", { signal });
+        const appsData: ApplicationItem[] = Array.isArray(res.data) ? res.data : [];
+
+        if (appsData.length === 0) {
+          if (!signal.aborted) {
+            setApplications([]);
+            setLoading(false);
+          }
+          return;
+        }
+
+        // Deduplicate job lookups: fetch each unique job_id only once
+        const uniqueJobIds = Array.from(
+          new Set(appsData.map((app) => app.job_id).filter(Boolean))
+        );
+
+        const jobCache = new Map<
+          string,
+          {
+            job_title: string;
+            company_name: string;
+            location: string;
+            is_job_closed: boolean;
+          }
+        >();
+
+        await Promise.all(
+          uniqueJobIds.map(async (jobId) => {
             try {
-              const jobRes = await api.get(`/jobs/${app.job_id}`);
-              return {
-                ...app,
+              const jobRes = await api.get(`/jobs/${jobId}`, { signal });
+              jobCache.set(jobId, {
                 job_title: jobRes.data?.title || "Engineering Role",
                 company_name: jobRes.data?.department || "Verified Hiring Partner",
                 location: jobRes.data?.location || "Remote",
                 is_job_closed: false,
-              };
+              });
             } catch (err: unknown) {
+              if (signal.aborted) return;
               const statusCode = (err as { response?: { status?: number } })?.response?.status;
-              // In this system, /jobs/{id} returns 404 for non-open jobs when queried by candidate
               const isClosed = statusCode === 404;
-              return {
-                ...app,
+              jobCache.set(jobId, {
                 job_title: isClosed ? "Role Application (Requisition Closed)" : "Role Application",
                 company_name: "Hiring Organization",
                 location: "Remote / Hybrid",
                 is_job_closed: isClosed,
-              };
+              });
             }
           })
         );
+
+        if (signal.aborted) return;
+
+        const enriched = appsData.map((app) => {
+          const cached = jobCache.get(app.job_id);
+          return {
+            ...app,
+            job_title: cached?.job_title || "Role Application",
+            company_name: cached?.company_name || "Hiring Partner",
+            location: cached?.location || "Remote / Hybrid",
+            is_job_closed: Boolean(cached?.is_job_closed),
+          };
+        });
+
         setApplications(enriched);
-        setFetchError(null);
-      } catch (err) {
+      } catch (err: unknown) {
+        if (signal.aborted) return;
         console.error("Failed to load applications:", err);
         setApplications([]);
-        setFetchError(getApiErrorMessage(err, "Failed to load candidate applications from server."));
+        setFetchError(
+          getApiErrorMessage(
+            err,
+            "Failed to load candidate applications from server. Please retry."
+          )
+        );
       } finally {
-        setLoading(false);
+        if (!signal.aborted) {
+          setLoading(false);
+        }
       }
     };
 
-    fetchApps();
-  }, [user]);
+    void loadData();
+
+    return () => {
+      controller.abort();
+    };
+  }, [user, refreshKey]);
 
   const getStatusBadge = (status: string) => {
     const s = status?.toLowerCase();
@@ -117,6 +185,11 @@ export default function CandidateApplicationsPage() {
           label: getApplicationStatusLabel(s),
           bg: "bg-slate-500/10 text-slate-400 border-slate-500/20",
         };
+      case "withdrawn":
+        return {
+          label: "Withdrawn",
+          bg: "bg-slate-500/10 text-slate-400 border-slate-500/20",
+        };
       case "new":
       default:
         return {
@@ -126,11 +199,31 @@ export default function CandidateApplicationsPage() {
     }
   };
 
+  const getNextActionAdvice = (status: string, isJobClosed?: boolean) => {
+    if (isJobClosed) {
+      return { message: "This requisition has closed.", tip: "You can explore other open requisitions matching your skillset." };
+    }
+    const s = status?.toLowerCase();
+    switch (s) {
+      case "new": return { message: "Application submitted and queued for recruiter screening.", tip: "Ensure your active resume in Resume Studio showcases your strongest qualifications." };
+      case "under_review": return { message: "A recruiter is currently evaluating your qualifications.", tip: "Inspect your Match Results to prepare for potential screening conversations." };
+      case "shortlisted": return { message: "Shortlisted! The hiring team has highlighted your profile.", tip: "Expect communication regarding scheduling an interview." };
+      case "interviewing": return { message: "Interview process in progress.", tip: "Review the required and preferred skills in the job requisition." };
+      case "offered": return { message: "Offer extended! Coordinate with the recruiting team.", tip: "Review offer details and terms with your hiring contact." };
+      case "hired": return { message: "Congratulations! You have been hired for this role.", tip: "Welcome to the team!" };
+      case "rejected": return { message: "Not selected for this requisition.", tip: "Browse other open positions in the Job Directory that align with your background." };
+      case "withdrawn": return { message: "Application was withdrawn.", tip: "You can apply to other open positions anytime." };
+      default: return { message: "Application active in hiring pipeline." };
+    }
+  };
+
   const filteredApps = applications.filter((app) => {
     const s = app.status?.toLowerCase();
-    if (activeFilter === "ACTIVE" && (s === "rejected" || s === "hired")) return false;
+    if (activeFilter === "ACTIVE" && (s === "rejected" || s === "hired" || s === "withdrawn")) return false;
     if (activeFilter === "UNDER_REVIEW" && s !== "under_review") return false;
     if (activeFilter === "SHORTLISTED" && s !== "shortlisted") return false;
+    if (activeFilter === "INTERVIEWING" && s !== "interviewing") return false;
+    if (activeFilter === "ARCHIVED" && s !== "rejected" && s !== "hired" && s !== "withdrawn") return false;
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
       const matchTitle = app.job_title?.toLowerCase().includes(q);
@@ -164,10 +257,22 @@ export default function CandidateApplicationsPage() {
             </p>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={handleRefresh}
+              disabled={loading}
+              className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition ${
+                isDark
+                  ? "bg-slate-900 border-slate-800 text-slate-300 hover:bg-slate-800"
+                  : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50 shadow-xs"
+              }`}
+            >
+              Refresh
+            </button>
             <Link
               href="/dashboard/jobs"
-              className="px-5 py-2.5 bg-[#059669] hover:bg-[#047857] text-white text-xs font-semibold rounded-xl transition shadow-md shadow-emerald-600/20 flex items-center gap-2 cursor-pointer"
+              className="px-5 py-2 bg-[#059669] hover:bg-[#047857] text-white text-xs font-semibold rounded-xl transition shadow-md shadow-emerald-600/20 flex items-center gap-2 cursor-pointer"
             >
               <IconBriefcase size={15} />
               Browse More Opportunities
@@ -178,44 +283,55 @@ export default function CandidateApplicationsPage() {
 
       {/* Metrics Row */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-        <div
-          className={`p-5 rounded-2xl border ${
-            isDark ? "bg-slate-900 border-slate-800" : "bg-white border-slate-200 shadow-xs"
-          }`}
-        >
-          <span className={`text-xs ${isDark ? "text-slate-400" : "text-slate-500"}`}>Total Applied</span>
-          <p className="text-2xl font-bold font-mono leading-none mt-2 text-emerald-500">{applications.length}</p>
-        </div>
-        <div
-          className={`p-5 rounded-2xl border ${
-            isDark ? "bg-slate-900 border-slate-800" : "bg-white border-slate-200 shadow-xs"
-          }`}
-        >
-          <span className={`text-xs ${isDark ? "text-slate-400" : "text-slate-500"}`}>Reviewed</span>
-          <p className="text-2xl font-bold font-mono leading-none mt-2 text-amber-500">
-            {applications.filter((a) => a.status?.toLowerCase() === "under_review").length}
-          </p>
-        </div>
-        <div
-          className={`p-5 rounded-2xl border ${
-            isDark ? "bg-slate-900 border-slate-800" : "bg-white border-slate-200 shadow-xs"
-          }`}
-        >
-          <span className={`text-xs ${isDark ? "text-slate-400" : "text-slate-500"}`}>Shortlisted</span>
-          <p className="text-2xl font-bold font-mono leading-none mt-2 text-purple-500">
-            {applications.filter((a) => a.status?.toLowerCase() === "shortlisted").length}
-          </p>
-        </div>
-        <div
-          className={`p-5 rounded-2xl border ${
-            isDark ? "bg-slate-900 border-slate-800" : "bg-white border-slate-200 shadow-xs"
-          }`}
-        >
-          <span className={`text-xs ${isDark ? "text-slate-400" : "text-slate-500"}`}>Hiring Outcomes</span>
-          <p className="text-2xl font-bold font-mono leading-none mt-2 text-slate-400">
-            {applications.filter((a) => a.status === "hired" || a.status === "rejected").length}
-          </p>
-        </div>
+        {loading ? (
+          <>
+            <SkeletonDashboardMetric isDark={isDark} />
+            <SkeletonDashboardMetric isDark={isDark} />
+            <SkeletonDashboardMetric isDark={isDark} />
+            <SkeletonDashboardMetric isDark={isDark} />
+          </>
+        ) : (
+          <>
+            <div
+              className={`p-5 rounded-2xl border ${
+                isDark ? "bg-slate-900 border-slate-800" : "bg-white border-slate-200 shadow-xs"
+              }`}
+            >
+              <span className={`text-xs ${isDark ? "text-slate-400" : "text-slate-500"}`}>Total Applied</span>
+              <p className="text-2xl font-bold font-mono leading-none mt-2 text-emerald-500">{applications.length}</p>
+            </div>
+            <div
+              className={`p-5 rounded-2xl border ${
+                isDark ? "bg-slate-900 border-slate-800" : "bg-white border-slate-200 shadow-xs"
+              }`}
+            >
+              <span className={`text-xs ${isDark ? "text-slate-400" : "text-slate-500"}`}>Reviewed</span>
+              <p className="text-2xl font-bold font-mono leading-none mt-2 text-amber-500">
+                {applications.filter((a) => a.status?.toLowerCase() === "under_review").length}
+              </p>
+            </div>
+            <div
+              className={`p-5 rounded-2xl border ${
+                isDark ? "bg-slate-900 border-slate-800" : "bg-white border-slate-200 shadow-xs"
+              }`}
+            >
+              <span className={`text-xs ${isDark ? "text-slate-400" : "text-slate-500"}`}>Shortlisted</span>
+              <p className="text-2xl font-bold font-mono leading-none mt-2 text-purple-500">
+                {applications.filter((a) => a.status?.toLowerCase() === "shortlisted").length}
+              </p>
+            </div>
+            <div
+              className={`p-5 rounded-2xl border ${
+                isDark ? "bg-slate-900 border-slate-800" : "bg-white border-slate-200 shadow-xs"
+              }`}
+            >
+              <span className={`text-xs ${isDark ? "text-slate-400" : "text-slate-500"}`}>Hiring Outcomes</span>
+              <p className="text-2xl font-bold font-mono leading-none mt-2 text-slate-400">
+                {applications.filter((a) => a.status === "hired" || a.status === "rejected").length}
+              </p>
+            </div>
+          </>
+        )}
       </div>
 
       {/* Filter and Search Bar */}
@@ -230,6 +346,8 @@ export default function CandidateApplicationsPage() {
             { key: "ACTIVE", label: "Active" },
             { key: "UNDER_REVIEW", label: "Reviewed" },
             { key: "SHORTLISTED", label: "Shortlisted" },
+            { key: "INTERVIEWING", label: "Interviewing" },
+            { key: "ARCHIVED", label: "Archived" },
           ].map((f) => (
             <button
               key={f.key}
@@ -267,20 +385,36 @@ export default function CandidateApplicationsPage() {
       {/* Applications List */}
       <div className="space-y-4">
         {loading ? (
-          <div className={`p-10 text-center rounded-2xl border ${isDark ? "bg-slate-900 border-slate-800 text-slate-400" : "bg-white border-slate-200 text-slate-500"} animate-pulse`}>
-            Loading your applications...
+          <div className="space-y-4">
+            <SkeletonCard isDark={isDark} />
+            <SkeletonCard isDark={isDark} />
+            <SkeletonCard isDark={isDark} />
           </div>
         ) : fetchError ? (
           <div
-            className={`p-12 text-center rounded-2xl border ${
-              isDark ? "bg-rose-500/10 border-rose-500/20 text-rose-300" : "bg-rose-50 border-rose-200 text-rose-700"
+            role="alert"
+            className={`p-8 sm:p-12 text-center rounded-2xl border space-y-4 ${
+              isDark ? "bg-rose-950/20 border-rose-800/60 text-rose-200" : "bg-rose-50 border-rose-200 text-rose-900"
             }`}
           >
-            <IconTarget size={36} className="mx-auto text-rose-400 mb-3" />
-            <h3 className="text-base font-semibold">Failed to Load Applications</h3>
-            <p className="text-xs mt-1.5 max-w-md mx-auto">
-              {fetchError}
-            </p>
+            <div className="w-12 h-12 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-rose-500 flex items-center justify-center mx-auto">
+              <IconAlertTriangle size={24} />
+            </div>
+            <div>
+              <h3 className="text-base font-bold">Failed to Load Applications</h3>
+              <p className="text-xs sm:text-sm mt-1 max-w-md mx-auto opacity-90">
+                {fetchError}
+              </p>
+            </div>
+            <div className="pt-2 flex items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={handleRefresh}
+                className="px-4 py-2 text-xs font-semibold rounded-xl bg-rose-500 text-white hover:bg-rose-600 transition shadow-sm cursor-pointer"
+              >
+                Retry Request
+              </button>
+            </div>
           </div>
         ) : filteredApps.length === 0 ? (
           <div
@@ -306,6 +440,16 @@ export default function CandidateApplicationsPage() {
               >
                 <IconBriefcase size={15} />
                 Browse Open Opportunities
+              </Link>
+              <Link
+                href="/dashboard/resume"
+                className={`px-4 py-2.5 rounded-xl text-xs font-semibold border transition ${
+                  isDark
+                    ? "bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700"
+                    : "bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200"
+                }`}
+              >
+                Upload CV in Resume Studio
               </Link>
               {applications.length > 0 && (
                 <button
@@ -364,7 +508,7 @@ export default function CandidateApplicationsPage() {
                           {app.location || "Remote / Hybrid"}
                         </span>
                         <span>
-                          Applied {new Date(app.applied_at).toLocaleDateString()}
+                          Applied {safeFormatDate(app.applied_at)}
                         </span>
                       </div>
                     </div>
@@ -386,6 +530,18 @@ export default function CandidateApplicationsPage() {
                       </Link>
 
                       <Link
+                        href="/dashboard/resume"
+                        className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition ${
+                          isDark
+                            ? "bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700"
+                            : "bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200"
+                        }`}
+                        title="Optimize your resume in Resume Studio"
+                      >
+                        Resume Studio
+                      </Link>
+
+                      <Link
                         href="/dashboard/jobs"
                         className={`px-4 py-2 rounded-xl text-xs font-semibold border transition ${
                           isDark
@@ -398,6 +554,90 @@ export default function CandidateApplicationsPage() {
                     </div>
                   </div>
 
+                  {/* Application Progression Pipeline & Candidate Action Guidance */}
+                  {(() => {
+                    const normStatus = app.status?.toLowerCase();
+                    const isTerminalNegative = normStatus === "rejected" || normStatus === "withdrawn";
+                    const isHired = normStatus === "hired" || normStatus === "offered";
+                    const stagesList = ["new", "under_review", "shortlisted", "interviewing", isHired ? "hired" : isTerminalNegative ? normStatus : "decision"];
+                    const stageLabels: Record<string, string> = {
+                      new: "Applied",
+                      under_review: "Under Review",
+                      shortlisted: "Shortlisted",
+                      interviewing: "Interviewing",
+                      hired: "Hired / Offered",
+                      decision: "Decision",
+                      rejected: "Rejected",
+                      withdrawn: "Withdrawn",
+                    };
+
+                    const currentIdx = normStatus === "rejected" || normStatus === "withdrawn"
+                      ? 4
+                      : normStatus === "hired" || normStatus === "offered"
+                      ? 4
+                      : normStatus === "interviewing"
+                      ? 3
+                      : normStatus === "shortlisted"
+                      ? 2
+                      : normStatus === "under_review"
+                      ? 1
+                      : 0;
+
+                    const actionAdvice = getNextActionAdvice(normStatus, app.is_job_closed);
+
+                    return (
+                      <div className={`p-4 rounded-xl border space-y-3 ${
+                        isDark ? "bg-slate-950/60 border-slate-800/80" : "bg-slate-50 border-slate-200"
+                      }`}>
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                            Progression Pipeline
+                          </span>
+                          <span className={`text-xs font-medium ${
+                            isTerminalNegative ? "text-rose-400" : isHired ? "text-emerald-400" : "text-emerald-500"
+                          }`}>
+                            {actionAdvice.message}
+                          </span>
+                        </div>
+
+                        {/* Progression Stepper */}
+                        <div className="flex items-center justify-between relative pt-1">
+                          <div className={`absolute top-3.5 left-4 right-4 h-0.5 -z-0 ${
+                            isDark ? "bg-slate-800" : "bg-slate-200"
+                          }`} />
+                          {stagesList.map((stgKey, sIdx) => {
+                            const isPast = sIdx < currentIdx;
+                            const isCurrent = sIdx === currentIdx;
+                            const isFail = isCurrent && isTerminalNegative;
+
+                            return (
+                              <div key={stgKey} className="flex flex-col items-center z-10 space-y-1">
+                                <div className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold transition-all ${
+                                  isFail
+                                    ? "bg-rose-500 text-white ring-4 ring-rose-500/20"
+                                    : isCurrent
+                                    ? "bg-emerald-500 text-white ring-4 ring-emerald-500/20 shadow-md"
+                                    : isPast
+                                    ? "bg-emerald-600 text-white"
+                                    : isDark
+                                    ? "bg-slate-800 text-slate-500"
+                                    : "bg-slate-200 text-slate-400"
+                                }`}>
+                                  {isPast ? "✓" : isFail ? "✕" : sIdx + 1}
+                                </div>
+                                <span className={`text-[10px] font-medium hidden sm:block ${
+                                  isCurrent ? (isFail ? "text-rose-400 font-bold" : "text-emerald-400 font-bold") : "text-slate-400"
+                                }`}>
+                                  {stageLabels[stgKey] || stgKey}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })()}
+
                   {app.status_history && app.status_history.length > 0 && (
                     <div className={`border-t pt-3 ${isDark ? "border-slate-800" : "border-slate-200"}`}>
                       <p className={`mb-2 text-xs font-semibold ${isDark ? "text-slate-400" : "text-slate-500"}`}>Status history</p>
@@ -405,7 +645,7 @@ export default function CandidateApplicationsPage() {
                         {app.status_history.map((entry, index) => (
                           <li key={`${entry.changed_at}-${index}`} className={`text-xs ${isDark ? "text-slate-300" : "text-slate-600"}`}>
                             <span className="font-medium">{getStatusBadge(entry.to_status).label}</span>
-                            <span className="ml-1.5 text-slate-500">{new Date(entry.changed_at).toLocaleString()}</span>
+                            <span className="ml-1.5 text-slate-500">{safeFormatDateTime(entry.changed_at)}</span>
                           </li>
                         ))}
                       </ol>

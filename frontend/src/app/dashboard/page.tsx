@@ -1,10 +1,11 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback, useMemo } from "react";
 import Link from "next/link";
 import { useAuth } from "@/lib/auth";
 import { useTheme } from "@/lib/theme";
-import api from "@/lib/api";
+import api, { getApiErrorMessage } from "@/lib/api";
+import { SkeletonDashboardMetric } from "@/components/SkeletonLoader";
 import {
   IconSearch,
   IconBriefcase,
@@ -13,6 +14,7 @@ import {
   IconNetwork,
   IconUsers,
   IconLayers,
+  IconAlertTriangle,
 } from "@/components/Icons";
 
 interface RealJob {
@@ -52,67 +54,101 @@ export default function DashboardPage() {
   const isCandidate = user?.role === "candidate" || !user?.role;
 
   const [loading, setLoading] = useState(true);
+  const [dashboardError, setDashboardError] = useState<string | null>(null);
   const [openJobs, setOpenJobs] = useState<RealJob[]>([]);
   const [totalOpenJobsCount, setTotalOpenJobsCount] = useState<number>(0);
   const [myApplications, setMyApplications] = useState<RealApplication[]>([]);
   const [recruiterJobs, setRecruiterJobs] = useState<RealJob[]>([]);
   const [topCandidates, setTopCandidates] = useState<RealCandidateCard[]>([]);
+  const [refreshKey, setRefreshKey] = useState(0);
+
+  const handleRefresh = useCallback(() => {
+    setLoading(true);
+    setRefreshKey((k) => k + 1);
+  }, []);
 
   useEffect(() => {
-    let isMounted = true;
+    const controller = new AbortController();
+    const signal = controller.signal;
 
-    const loadDashboardData = async () => {
-      setLoading(true);
+    const loadData = async () => {
+      setDashboardError(null);
       try {
         if (isCandidate) {
           // Candidate flow: fetch public open jobs and personal applications
           const [jobsRes, appsRes] = await Promise.allSettled([
-            api.get("/jobs/public/open"),
-            api.get("/applications/me"),
+            api.get("/jobs/public/open", { signal }),
+            api.get("/applications/me", { signal }),
           ]);
-          if (isMounted) {
-            if (jobsRes.status === "fulfilled" && Array.isArray(jobsRes.value.data)) {
-              setTotalOpenJobsCount(jobsRes.value.data.length);
-              setOpenJobs(jobsRes.value.data.slice(0, 5));
-            }
-            if (appsRes.status === "fulfilled" && Array.isArray(appsRes.value.data)) {
-              setMyApplications(appsRes.value.data);
-            }
+
+          if (signal.aborted) return;
+
+          let hasSuccess = false;
+          if (jobsRes.status === "fulfilled" && Array.isArray(jobsRes.value.data)) {
+            setTotalOpenJobsCount(jobsRes.value.data.length);
+            setOpenJobs(jobsRes.value.data.slice(0, 5));
+            hasSuccess = true;
+          }
+          if (appsRes.status === "fulfilled" && Array.isArray(appsRes.value.data)) {
+            setMyApplications(appsRes.value.data);
+            hasSuccess = true;
+          }
+
+          if (!hasSuccess && (jobsRes.status === "rejected" || appsRes.status === "rejected")) {
+            const err = jobsRes.status === "rejected" ? jobsRes.reason : (appsRes as PromiseRejectedResult).reason;
+            setDashboardError(getApiErrorMessage(err, "Unable to load dashboard data. Please try again."));
           }
         } else {
           // Recruiter flow: fetch owned jobs and candidate cards
-          const jobsRes = await api.get("/jobs");
-          if (isMounted && Array.isArray(jobsRes.data)) {
+          const jobsRes = await api.get("/jobs", { signal });
+          if (signal.aborted) return;
+
+          if (Array.isArray(jobsRes.data)) {
             setRecruiterJobs(jobsRes.data);
             if (jobsRes.data.length > 0) {
               const topJob = jobsRes.data[0];
               try {
-                const candRes = await api.get(`/jobs/${topJob.id}/candidates`);
-                if (isMounted && Array.isArray(candRes.data)) {
+                const candRes = await api.get(`/jobs/${topJob.id}/candidates`, { signal });
+                if (!signal.aborted && Array.isArray(candRes.data)) {
                   setTopCandidates(candRes.data.slice(0, 5));
                 }
               } catch {
-                // No candidates yet
+                // No candidates yet or error fetching candidates for top job
               }
             }
           }
         }
-      } catch (err) {
+      } catch (err: unknown) {
+        if (signal.aborted) return;
         console.error("Dashboard data load error:", err);
+        setDashboardError(getApiErrorMessage(err, "Unable to connect to dashboard services."));
       } finally {
-        if (isMounted) setLoading(false);
+        if (!signal.aborted) {
+          setLoading(false);
+        }
       }
     };
 
-    loadDashboardData();
+    void loadData();
+
     return () => {
-      isMounted = false;
+      controller.abort();
     };
-  }, [isCandidate]);
+  }, [isCandidate, refreshKey]);
 
   // Derived metrics
-  const totalApplicants = recruiterJobs.reduce((acc, j) => acc + (j.applicant_count || 0), 0);
-  const activePostingsCount = recruiterJobs.filter((j) => j.status === "open").length;
+  const totalApplicants = useMemo(
+    () => recruiterJobs.reduce((acc, j) => acc + (j.applicant_count || 0), 0),
+    [recruiterJobs]
+  );
+  const activePostingsCount = useMemo(
+    () => recruiterJobs.filter((j) => j.status === "open").length,
+    [recruiterJobs]
+  );
+  const underReviewCount = useMemo(
+    () => myApplications.filter((a) => ["under_review", "shortlisted", "interviewing", "offered"].includes(a.status)).length,
+    [myApplications]
+  );
 
   return (
     <div className="space-y-8">
@@ -173,9 +209,40 @@ export default function DashboardPage() {
         </div>
       </div>
 
+      {/* Error Recovery Banner */}
+      {dashboardError && (
+        <div
+          role="alert"
+          className={`p-4 rounded-2xl border text-xs flex items-center justify-between gap-4 shadow-sm ${
+            isDark
+              ? "bg-rose-950/40 border-rose-800/60 text-rose-200"
+              : "bg-rose-50 border-rose-200 text-rose-900"
+          }`}
+        >
+          <div className="flex items-center gap-3">
+            <IconAlertTriangle size={18} className="text-rose-500 shrink-0" />
+            <p className="font-semibold text-sm">{dashboardError}</p>
+          </div>
+          <button
+            type="button"
+            onClick={handleRefresh}
+            className="px-3.5 py-1.5 rounded-xl bg-rose-500 text-white font-semibold text-xs hover:bg-rose-600 transition cursor-pointer shrink-0"
+          >
+            Retry Loading
+          </button>
+        </div>
+      )}
+
       {/* Metrics Row */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-        {isCandidate ? (
+        {loading ? (
+          <>
+            <SkeletonDashboardMetric isDark={isDark} />
+            <SkeletonDashboardMetric isDark={isDark} />
+            <SkeletonDashboardMetric isDark={isDark} />
+            <SkeletonDashboardMetric isDark={isDark} />
+          </>
+        ) : isCandidate ? (
           <>
             <Link
               href="/dashboard/jobs"
@@ -231,7 +298,7 @@ export default function DashboardPage() {
               </div>
               <div className="mt-4 flex items-baseline justify-between">
                 <span className={`text-2xl font-bold transition leading-none ${isDark ? "text-slate-100 group-hover:text-emerald-400" : "text-slate-900 group-hover:text-emerald-700"}`}>
-                  {myApplications.filter((a) => ["under_review", "shortlisted", "interviewing", "offered"].includes(a.status)).length}
+                  {underReviewCount}
                 </span>
                 <span className={`text-xs font-medium leading-none ${isDark ? "text-emerald-400" : "text-emerald-700"}`}>In Pipeline</span>
               </div>
@@ -341,6 +408,110 @@ export default function DashboardPage() {
           </>
         )}
       </div>
+
+      {/* Candidate Guided Workflow Pathway */}
+      {isCandidate && (
+        <section
+          aria-label="Candidate Resume-to-Job-Matching Pathway"
+          className={`p-6 rounded-2xl border backdrop-blur-md ${
+            isDark
+              ? "bg-gradient-to-r from-slate-900 via-slate-900/90 to-slate-950 border-slate-800"
+              : "bg-white border-slate-200 shadow-xs"
+          }`}
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+            <div>
+              <h2 className="text-base font-bold">Resume-to-Job Matching Workflow</h2>
+              <p className={`text-xs mt-0.5 ${isDark ? "text-slate-400" : "text-slate-600"}`}>
+                Three seamless steps to optimize your resume and match with verified engineering roles.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <Link
+              href="/dashboard/resume"
+              className={`p-4 rounded-xl border transition flex flex-col justify-between group focus:outline-none focus:ring-2 focus:ring-emerald-400 ${
+                isDark
+                  ? "bg-slate-950/60 border-slate-800 hover:border-emerald-500/40"
+                  : "bg-slate-50 border-slate-200 hover:border-emerald-500/40"
+              }`}
+            >
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-400 font-mono">
+                    Step 1
+                  </span>
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                    ATS Audit
+                  </span>
+                </div>
+                <h3 className="font-semibold text-sm">Resume Studio</h3>
+                <p className={`text-xs ${isDark ? "text-slate-400" : "text-slate-600"}`}>
+                  Upload your CV, evaluate ATS compatibility scores, and discover prioritized suggestions.
+                </p>
+              </div>
+              <span className="text-xs font-semibold text-emerald-500 mt-3 inline-block group-hover:translate-x-0.5 transition-transform">
+                Launch Resume Studio →
+              </span>
+            </Link>
+
+            <Link
+              href="/dashboard/jobs"
+              className={`p-4 rounded-xl border transition flex flex-col justify-between group focus:outline-none focus:ring-2 focus:ring-emerald-400 ${
+                isDark
+                  ? "bg-slate-950/60 border-slate-800 hover:border-emerald-500/40"
+                  : "bg-slate-50 border-slate-200 hover:border-emerald-500/40"
+              }`}
+            >
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-400 font-mono">
+                    Step 2
+                  </span>
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                    Job Search
+                  </span>
+                </div>
+                <h3 className="font-semibold text-sm">Explore Requisitions</h3>
+                <p className={`text-xs ${isDark ? "text-slate-400" : "text-slate-600"}`}>
+                  Filter open jobs matching your verified skills, experience, and preferred work arrangements.
+                </p>
+              </div>
+              <span className="text-xs font-semibold text-emerald-500 mt-3 inline-block group-hover:translate-x-0.5 transition-transform">
+                Browse Open Roles →
+              </span>
+            </Link>
+
+            <Link
+              href="/dashboard/applications"
+              className={`p-4 rounded-xl border transition flex flex-col justify-between group focus:outline-none focus:ring-2 focus:ring-emerald-400 ${
+                isDark
+                  ? "bg-slate-950/60 border-slate-800 hover:border-emerald-500/40"
+                  : "bg-slate-50 border-slate-200 hover:border-emerald-500/40"
+              }`}
+            >
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-400 font-mono">
+                    Step 3
+                  </span>
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                    Evaluation
+                  </span>
+                </div>
+                <h3 className="font-semibold text-sm">Applications &amp; Match Results</h3>
+                <p className={`text-xs ${isDark ? "text-slate-400" : "text-slate-600"}`}>
+                  Track application review stages and inspect deterministic evidence anchoring.
+                </p>
+              </div>
+              <span className="text-xs font-semibold text-emerald-500 mt-3 inline-block group-hover:translate-x-0.5 transition-transform">
+                Track Applications →
+              </span>
+            </Link>
+          </div>
+        </section>
+      )}
 
       {/* Main Grid Section */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
