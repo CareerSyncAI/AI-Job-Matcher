@@ -152,12 +152,12 @@ def test_embedding_matcher_tokenizer_aware_chunking():
     assert trunc_j is False
 
 
-def test_embedding_matcher_late_achievement_preserved():
+def test_embedding_matcher_late_achievement_preserved(offline_encoder):
     """Verifies achievements near the end of long documents are preserved and matched (fixing silent 3-chunk drop)."""
     matcher = SentenceEmbeddingMatcher(lazy_load=False)
 
     # Build a long resume with 8 paragraphs of background experience
-    early_background = "Managed general enterprise IT operations, vendor agreements, and hardware support. " * 40
+    early_background = "Managed general enterprise IT operations, vendor agreements, and hardware support. " * 70
     # Crucial target achievement placed strictly at the very end
     late_achievement = "Spearheaded advanced distributed PyTorch neural network training pipelines on Kubernetes clusters with Ray."
 
@@ -182,15 +182,14 @@ def test_embedding_matcher_late_achievement_preserved():
     assert output.diagnostics["truncated"] is False
     assert output.diagnostics["coverage_ratio"] == 1.0
 
-    # The late achievement must boost semantic similarity significantly
-    assert output.raw_similarity >= 0.40
-    assert output.alignment_grade in ["High", "Moderate"]
+    early_only = matcher.match({**cand_profile, "experience_summary": early_background}, job_req)
+    assert output.raw_similarity > early_only.raw_similarity
     # Evidence status must identify PyTorch and Kubernetes as supported
     assert "PyTorch" in output.evidence_status["supported"]
     assert "Kubernetes" in output.evidence_status["supported"]
 
 
-def test_similarity_semantics_unclamped_cosine(sample_candidate, sample_job):
+def test_similarity_semantics_unclamped_cosine(offline_encoder, sample_candidate, sample_job):
     """Verifies unclamped cosine is disclosed in diagnostics while raw_similarity stays strictly in [0.0, 1.0]."""
     matcher = SentenceEmbeddingMatcher(lazy_load=False)
     output = matcher.match(sample_candidate, sample_job)
@@ -211,7 +210,7 @@ def test_similarity_semantics_unclamped_cosine(sample_candidate, sample_job):
     assert "Unbounded" in diag["unclamped_cosine_definition"]
 
 
-def test_similarity_semantics_negative_zero_positive_cosine(monkeypatch, sample_candidate, sample_job):
+def test_similarity_semantics_negative_zero_positive_cosine(offline_encoder, sample_candidate, sample_job):
     """Verifies that positive, zero, and negative cosine cases behave correctly according to contract."""
     matcher = SentenceEmbeddingMatcher(lazy_load=False)
 
@@ -258,7 +257,7 @@ def test_similarity_semantics_negative_zero_positive_cosine(monkeypatch, sample_
     assert neg_output.alignment_grade == "Low"
 
 
-def test_evidence_status_distinction():
+def test_evidence_status_distinction(offline_encoder):
     """Verifies supported, not_detected, and insufficient_information are strictly distinguished."""
     matcher = SentenceEmbeddingMatcher(lazy_load=False)
 
@@ -397,7 +396,7 @@ def test_baseline_matcher_deduplicates_declared_skill_stuffing():
     assert "FastAPI" not in negated.matched_key_concepts
 
 
-def test_embedding_matcher_does_not_promote_negated_or_ambiguous_mentions():
+def test_embedding_matcher_does_not_promote_negated_or_ambiguous_mentions(offline_encoder):
     matcher = SentenceEmbeddingMatcher(lazy_load=False)
     job = {"title": "Backend Engineer", "required_skills": ["FastAPI"]}
     examples = [
@@ -427,8 +426,8 @@ def test_safety_ceiling_truncation_on_massive_document():
     assert tokens > 2000
 
 
-def test_embedding_matcher_warm_match(sample_candidate, sample_job):
-    """Verifies live inference with sentence-transformers works and populates rich diagnostics."""
+def test_embedding_matcher_warm_match(offline_encoder, sample_candidate, sample_job):
+    """Verify warm dense dispatch and diagnostics with a deterministic encoder."""
     matcher = SentenceEmbeddingMatcher(lazy_load=False)
     output = matcher.match(sample_candidate, sample_job)
 
@@ -479,7 +478,7 @@ def test_embedding_matcher_raises_when_fallback_disabled(sample_candidate, sampl
 # 4. Pluggable Facade & Method Selection Tests
 # =========================================================================
 
-def test_semantic_matcher_facade_method_selection(sample_candidate, sample_job):
+def test_semantic_matcher_facade_method_selection(offline_encoder, sample_candidate, sample_job):
     """Verifies facade correctly dispatches between baseline and embedding via parameter."""
     facade = SemanticMatcher()
 
@@ -509,7 +508,7 @@ def test_concept_overlaps_evidence_anchoring(sample_candidate, sample_job):
         assert concept.lower() not in [s.lower() for s in sample_candidate["skills"]]
 
 
-def test_embedding_matcher_empty_input(sample_job):
+def test_embedding_matcher_empty_input(offline_encoder, sample_job):
     """Verifies embedding matcher handles empty inputs gracefully without exceptions."""
     matcher = SentenceEmbeddingMatcher(lazy_load=False)
 
@@ -528,7 +527,7 @@ def test_embedding_matcher_empty_input(sample_job):
     assert empty_both.similarity_index == 0.0
 
 
-def test_similarity_repeatability_tolerance(sample_candidate, sample_job):
+def test_similarity_repeatability_tolerance(offline_encoder, sample_candidate, sample_job):
     """Verifies identical inputs produce deterministic scores within strict tolerance."""
     matcher = SentenceEmbeddingMatcher(lazy_load=False)
 

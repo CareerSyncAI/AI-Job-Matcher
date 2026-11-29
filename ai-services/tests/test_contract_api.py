@@ -172,8 +172,12 @@ def test_semantic_match_endpoint(client):
     assert "vector_dimensions" in data["model_info"]
 
 
-def test_semantic_match_embedding_mode_api(client):
+def test_semantic_match_embedding_mode_api(client, monkeypatch, offline_encoder):
     """Verifies POST /api/v1/ai/semantic-match with explicit method='embedding'."""
+    from src.api.app import semantic_matcher
+    from src.similarity.embedding_matcher import SentenceEmbeddingMatcher
+
+    monkeypatch.setattr(semantic_matcher, "embedding_engine", SentenceEmbeddingMatcher(device="cpu"))
     payload = {
         "candidate_id": "cand-embed-01",
         "candidate_profile": {

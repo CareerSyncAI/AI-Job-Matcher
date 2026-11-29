@@ -159,3 +159,7 @@ pytest -v
 # Run the 30-pair comparative evaluation harness
 python evaluate_similarity_models.py
 ```
+
+The default test suite uses deterministic encoder doubles for dense unit and
+API behavior. Run `python smoke_test_embedding.py` with the pinned snapshot
+already cached to verify real MiniLM inference.

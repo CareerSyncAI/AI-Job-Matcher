@@ -1,97 +1,217 @@
-"""Education Credential Extractor for CareerSync AI.
-
-Extracts university degrees, degree levels (Bachelor/Master/PhD), institutions,
-fields of study, and graduation years without hallucinating missing data.
-"""
+"""Extract self-reported degrees and credential status from their resume sections."""
 
 from __future__ import annotations
 
 import re
+from datetime import date
 from typing import Any
 
-DEGREE_LEVEL_PATTERNS = [
-    (re.compile(r"\b(?:ph\.?d|doctorate|doctor\s+of\s+philosophy)\b", re.IGNORECASE), "Doctorate"),
-    (re.compile(r"\b(?:m\.?s\.?|master|m\.?tech|m\.?e\.?|mba|m\.?sc)\b", re.IGNORECASE), "Master"),
-    (re.compile(r"\b(?:b\.?s\.?|bachelor|b\.?tech|b\.?e\.?|b\.?sc|b\.?a\.?|undergraduate)\b", re.IGNORECASE), "Bachelor"),
-    (re.compile(r"\b(?:associate|diploma)\b", re.IGNORECASE), "Associate")
+_DEGREES = [
+    ("Doctorate", r"ph\.?d\.?|doctorate|doctor\s+of\s+philosophy"),
+    ("Master", r"master(?:['’]?s)?(?:\s+of\s+(?:science|arts|technology|engineering|business administration))?|m\.?(?:sc|tech|ba|s|e)\.?"),
+    ("Bachelor", r"bachelor(?:['’]?s)?(?:\s+of\s+(?:science|arts|technology|engineering|business administration))?|b\.?(?:sc|tech|s|e|a)\.?"),
+    ("Associate", r"associate(?:['’]?s)?(?:\s+of\s+(?:science|arts|applied science))?"),
+    ("Diploma", r"diploma"),
 ]
-
-INSTITUTION_KEYWORDS = re.compile(
-    r"\b(?:university|college|institute|polytechnic|academy|school\s+of)\b",
-    re.IGNORECASE
+_DEGREE = re.compile(
+    "|".join(rf"(?P<{level}>{pattern})(?![\w])" for level, pattern in _DEGREES),
+    re.IGNORECASE,
 )
+_FIELD = {
+    "cs": "Computer Science", "computer science": "Computer Science",
+    "it": "Information Technology", "information technology": "Information Technology",
+    "software engineering": "Software Engineering", "data science": "Data Science",
+    "electrical engineering": "Electrical Engineering", "electronics": "Electronics",
+    "mechanical engineering": "Mechanical Engineering", "civil engineering": "Civil Engineering",
+    "accountancy": "Accounting", "accounting": "Accounting", "finance": "Finance",
+    "nursing": "Nursing", "public health": "Public Health", "applied computing": "Applied Computing",
+}
+_SPECIALIZED_DEGREES = {
+    "master of public health": ("Master", "Public Health"),
+    "master of business administration": ("Master", "Business Administration"),
+    "mba": ("Master", "Business Administration"),
+    "bachelor of nursing": ("Bachelor", "Nursing"),
+    "bachelor of accountancy": ("Bachelor", "Accounting"),
+}
+_INSTITUTION = re.compile(r"\b(?:university|college|institute|polytechnic|academy|school of)\b", re.IGNORECASE)
+_PENDING = re.compile(
+    r"\b(?:in progress|pursuing|expected|anticipated|candidate for|studying (?:for|toward)|"
+    r"planned|intend(?:s)? to|preparing for|target(?:ing)?|scheduled|ongoing|"
+    r"currently studying|working toward(?:s)?)\b",
+    re.IGNORECASE,
+)
+_INCOMPLETE = re.compile(r"\b(?:incomplete|not (?:completed|awarded|earned|certified|issued)|withdrew|no degree)\b", re.IGNORECASE)
+_ENROLLMENT = re.compile(r"\b(?:enrolled|admitted|matriculated)\b", re.IGNORECASE)
+_AWARDED = re.compile(r"\b(?:earned|graduated|awarded|conferred|completed)\b", re.IGNORECASE)
+_QUOTED_DEGREE = re.compile(r"^(?:the |my )?(?:vendor|client|colleague|team)\b|^(?:no|without)\s+", re.IGNORECASE)
+_YEAR = r"(?:19|20)\d{2}"
+_DATE_TAIL = re.compile(rf"\b(?:{_YEAR}\s*[-–—]\s*)?({_YEAR})\s*[.)]?$")
+_DEGREE_FIELD = re.compile(r"^(?:degree\s+)?(?:in\s+)?([a-z][a-z &-]{0,79})$", re.IGNORECASE)
+_CREDENTIAL_ALIASES = {
+    "cpa": "cpa", "certified public accountant": "cpa",
+    "pmp": "pmp", "project management professional": "pmp",
+    "ccna": "ccna", "cisco certified network associate": "ccna",
+    "bls": "bls", "basic life support": "bls",
+}
+_CERTIFICATION = re.compile(r"\bcertif(?:ied|ication)\b", re.IGNORECASE)
+_TRAINING = re.compile(r"\b(?:course|training|workshop|bootcamp|prep|certificate of completion)\b", re.IGNORECASE)
+_ISSUER = re.compile(r"\bissued by\s+([^|;,]+)", re.IGNORECASE)
+_ACTIVE = re.compile(r"^(?:active|current|valid)\s+|\((?:active|current|valid)\)|[|;]\s*(?:active|current|valid)\s*$", re.IGNORECASE)
+_EXPIRY_LABEL = re.compile(r"\b(?:expires?|expiry|valid until)\b", re.IGNORECASE)
+_EXPIRES = re.compile(
+    rf"\b(?:expires?|expiry|valid until)\s*:?\s*(?:(?P<slash_month>\d{{1,2}})/)?"
+    rf"(?P<year>{_YEAR})(?:-(?P<iso_month>\d{{2}})(?:-(?P<day>\d{{2}}))?)?(?![\w/-])",
+    re.IGNORECASE,
+)
+_DEGREE_CONTINUATION = re.compile(rf"(?:{_YEAR}(?:\s*[-–—]\s*(?:{_YEAR}|present))?|(?:expected|anticipated|in progress)\b.*)", re.IGNORECASE)
 
-YEAR_PATTERN = re.compile(r"\b((?:19|20)\d{2})\b")
+
+def degree_requirement(label: str) -> tuple[str, str | None] | None:
+    """Recognize a standalone degree requirement and optional specialization."""
+    text = re.sub(r"^(?:a|an)\s+", "", label.strip(), flags=re.IGNORECASE)
+    if specialized := _SPECIALIZED_DEGREES.get(text.casefold()):
+        return specialized
+    match = _DEGREE.match(text)
+    if not match or match.lastgroup is None:
+        return None
+    field = text[match.end():].strip(" .")
+    if field.casefold() in {"", "degree"}:
+        return match.lastgroup, None
+    field_match = _DEGREE_FIELD.fullmatch(field)
+    if not field_match:
+        return None
+    value = field_match[1].casefold()
+    if value not in _FIELD and not re.match(r"(?:degree\s+)?in\s+", field, re.IGNORECASE):
+        return None
+    return match.lastgroup, _FIELD.get(value, field_match[1])
+
+
+def certification_key(label: str) -> str | None:
+    """Recognize explicit credentials and a small set of standard equivalents."""
+    name = " ".join(label.casefold().strip(" .").split())
+    base = re.sub(r"(?:^certification in | certification$)", "", name)
+    if base in _CREDENTIAL_ALIASES:
+        return _CREDENTIAL_ALIASES[base]
+    if _CERTIFICATION.search(name) and not _TRAINING.search(name) and base != "certification":
+        return base
+    return None
+
+
+def is_known_certification(key: str) -> bool:
+    return key in _CREDENTIAL_ALIASES.values()
+
+
+def _expiry_status(expires: re.Match[str], today: date) -> str:
+    raw_month = expires["iso_month"] or expires["slash_month"]
+    year = int(expires["year"])
+    if expires["iso_month"] and expires["slash_month"]:
+        return "validity_uncertain"
+    if raw_month is None:
+        return "expired" if year < today.year else "current" if year > today.year else "validity_uncertain"
+    try:
+        expiry = date(year, int(raw_month), int(expires["day"] or 1))
+    except ValueError:
+        return "validity_uncertain"
+    if expires["day"]:
+        return "expired" if expiry < today else "current"
+    month = (expiry.year, expiry.month)
+    current = (today.year, today.month)
+    return "expired" if month < current else "current" if month > current else "validity_uncertain"
 
 
 class EducationExtractor:
-    """Extracts verified academic degrees and institutions from education sections."""
+    """Extract claimed qualifications with source text and completion or validity signals."""
 
     def extract(self, education_text: str) -> list[dict[str, Any]]:
-        if not education_text or not education_text.strip():
-            return []
+        public_fields = ("institution", "degree_level", "degree_name", "field_of_study", "graduation_year")
+        return [
+            {key: entry[key] for key in public_fields}
+            for entry in self.reported_degrees(self.degrees(education_text))
+        ]
 
-        entries: list[dict[str, Any]] = []
-        lines = [line.strip() for line in education_text.splitlines() if line.strip()]
+    @staticmethod
+    def reported_degrees(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        # The ingestion worker consumes the first entry as its highest degree.
+        order = {"Doctorate": 0, "Master": 1, "Bachelor": 2, "Associate": 3, "Diploma": 4}
+        return sorted(
+            (row for row in rows if row["status"] == "reported"),
+            key=lambda row: order[row["degree_level"]],
+        )
 
-        for line in lines:
-            degree_level = None
-            for pattern, level in DEGREE_LEVEL_PATTERNS:
-                if pattern.search(line):
-                    degree_level = level
+    def degrees(self, education_text: str) -> list[dict[str, Any]]:
+        rows = []
+        lines = (education_text or "").splitlines()
+        for index, line in enumerate(lines):
+            text = line.strip()
+            if _QUOTED_DEGREE.search(text):
+                continue
+            # The degree label precedes institution, dates and explicit status.
+            parts = re.split(r"[,|;•]|\s+[-–—]\s+(?!\d)", text.lstrip("-•* "), maxsplit=4)
+            degree_label = re.split(r"\s*[(]|\s+(?=\d{4}\b|expected\b|in progress\b|not awarded\b|incomplete\b)", parts[0], maxsplit=1, flags=re.IGNORECASE)[0].strip(" -–—")
+            label = re.sub(r"^(?:earned|completed|pursuing)\s+", "", degree_label, flags=re.IGNORECASE)
+            parsed = degree_requirement(label)
+            if not parsed:
+                continue
+            level, field = parsed
+            institution = next((part.split("(", 1)[0].strip() for part in parts[1:] if _INSTITUTION.search(part)), None)
+            for continuation in lines[index + 1:index + 3]:
+                following = continuation.strip()
+                if not institution and _INSTITUTION.search(following) and not _DEGREE.match(following):
+                    institution = following.split("(", 1)[0].strip()
+                elif not _DEGREE_CONTINUATION.fullmatch(following):
                     break
+                text += "\n" + continuation.rstrip()
+            graduation = _DATE_TAIL.search(text)
+            year = int(graduation[1]) if graduation else None
+            status = "reported"
+            if _INCOMPLETE.search(text):
+                status = "incomplete"
+            elif _PENDING.search(text) or re.search(r"\bpresent\b", text, re.IGNORECASE) or (year and year > date.today().year):
+                status = "in_progress"
+            elif _ENROLLMENT.search(text) and not _AWARDED.search(text):
+                status = "in_progress"
+            rows.append({
+                "institution": institution,
+                "degree_level": level,
+                "degree_name": label,
+                "field_of_study": field,
+                "graduation_year": year if status == "reported" else None,
+                "status": status,
+                "source_text": text,
+            })
+        return rows
 
-            # If degree level or university keyword found, this is an education entry line
-            if degree_level or INSTITUTION_KEYWORDS.search(line):
-                # Extract year
-                year_match = YEAR_PATTERN.search(line)
-                grad_year = int(year_match.group(1)) if year_match else None
-
-                # Extract institution vs degree name
-                inst, degree_name = self._parse_inst_and_degree(line)
-
-                entries.append({
-                    "institution": inst,
-                    "degree_level": degree_level,
-                    "degree_name": degree_name,
-                    "field_of_study": self._infer_field(line),
-                    "graduation_year": grad_year
-                })
-
-        return entries
-
-    def _parse_inst_and_degree(self, line: str) -> tuple[str | None, str | None]:
-        parts = re.split(r"[,|•\-–—]", line)
-        parts = [p.strip() for p in parts if p.strip()]
-
-        inst: str | None = None
-        degree: str | None = None
-
-        for part in parts:
-            if INSTITUTION_KEYWORDS.search(part):
-                inst = part
-            elif any(pat.search(part) for pat, _ in DEGREE_LEVEL_PATTERNS):
-                degree = part
-
-        if not degree and parts:
-            degree = parts[0]
-
-        return inst, degree
-
-    def _infer_field(self, line: str) -> str | None:
-        lower = line.lower()
-        if re.search(r"\b(?:computer\s+science|cs)\b", lower):
-            return "Computer Science"
-        if re.search(r"\b(?:information\s+technology|it)\b", lower):
-            return "Information Technology"
-        if re.search(r"\bsoftware\s+engineering\b", lower):
-            return "Software Engineering"
-        if re.search(r"\bdata\s+science\b", lower):
-            return "Data Science"
-        if re.search(r"\b(?:electrical|electronics)\b", lower):
-            return "Electrical & Electronics"
-        if re.search(r"\bmechanical\b", lower):
-            return "Mechanical Engineering"
-        if re.search(r"\bcivil\b", lower):
-            return "Civil Engineering"
-        return None
+    def certifications(self, certification_text: str) -> list[dict[str, Any]]:
+        rows = []
+        today = date.today()
+        for line in (certification_text or "").splitlines():
+            text = line.strip()
+            name = re.split(r"[|;(]|\s+(?:[-–—]\s+)?(?=issued by|expires?|expired|expiry|valid until|in progress)", text.lstrip("-•* "), maxsplit=1, flags=re.IGNORECASE)[0].strip(" ,")
+            name = re.sub(r"^(?:earned|completed|pursuing|active|current|valid)\s+", "", name, flags=re.IGNORECASE)
+            if _QUOTED_DEGREE.search(text):
+                continue
+            if _TRAINING.search(text):
+                kind, status, key = "training", "course_listed", None
+            elif key := certification_key(name):
+                kind, status = "certification", "reported"
+            else:
+                continue
+            issuer = _ISSUER.search(text)
+            expires = _EXPIRES.search(text)
+            if kind == "certification":
+                if _INCOMPLETE.search(text) or _PENDING.search(text) or re.search(r"\bexam\b", name, re.IGNORECASE):
+                    status = "in_progress"
+                elif re.search(r"\b(?:expired|lapsed|inactive)\b", text, re.IGNORECASE):
+                    status = "expired"
+                elif expires:
+                    status = _expiry_status(expires, today)
+                elif _EXPIRY_LABEL.search(text):
+                    status = "validity_uncertain"
+                elif _ACTIVE.search(text):
+                    status = "current"
+            rows.append({
+                "name": name, "key": key, "kind": kind, "status": status,
+                "issuer": issuer[1].strip() if issuer else None,
+                "source_text": text,
+            })
+        return rows

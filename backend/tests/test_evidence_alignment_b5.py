@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import subprocess
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 from app.models.enums import EvaluatedSkillStatus
@@ -13,9 +14,17 @@ from app.services.taxonomy import _THIRD_PARTY_RE, taxonomy
 
 def test_cross_runtime_direct_evidence_alignment_46_comparisons():
     """Verify backend evaluation engine achieves 46/46 direct evidence agreement against the cross-domain benchmark."""
-    raw_fixture = subprocess.check_output(
-        ["git", "show", "d09a0c6:ai-services/fixtures/evaluation/cross_domain_challenge.json"],
-    ).decode("utf-8")
+    fixture_file = Path(__file__).parent / "fixtures" / "cross_domain_challenge_d09a0c6.json"
+    if fixture_file.exists():
+        raw_fixture = fixture_file.read_text(encoding="utf-8")
+    else:
+        repo_fixture = Path(__file__).resolve().parents[2] / "ai-services" / "fixtures" / "evaluation" / "cross_domain_challenge.json"
+        if repo_fixture.exists():
+            raw_fixture = repo_fixture.read_text(encoding="utf-8")
+        else:
+            raw_fixture = subprocess.check_output(
+                ["git", "show", "d09a0c6:ai-services/fixtures/evaluation/cross_domain_challenge.json"],
+            ).decode("utf-8")
     groups = json.loads(raw_fixture)["groups"]
     backend = DeterministicEvaluationEngine()
     weights = Weights(35, 35, 15, 15)
