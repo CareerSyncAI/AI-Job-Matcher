@@ -44,6 +44,20 @@ def _enum_values(enum_cls):
     return [member.value for member in enum_cls]
 
 
+class CaseInsensitiveEnum(Enum):
+    """PostgreSQL-compatible Enum that gracefully handles case-insensitive values in SQLite/Python."""
+
+    def _object_value_for_elem(self, elem):
+        if elem in self._object_lookup:
+            return self._object_lookup[elem]
+        if isinstance(elem, str):
+            if elem.lower() in self._object_lookup:
+                return self._object_lookup[elem.lower()]
+            if elem.upper() in self._object_lookup:
+                return self._object_lookup[elem.upper()]
+        return super()._object_value_for_elem(elem)
+
+
 class User(TimestampMixin, Base):
     __tablename__ = "users"
 
@@ -51,7 +65,7 @@ class User(TimestampMixin, Base):
     email: Mapped[str] = mapped_column(String(320), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(512))
     role: Mapped[UserRole] = mapped_column(
-        Enum(UserRole, name="user_role", values_callable=_enum_values),
+        CaseInsensitiveEnum(UserRole, name="user_role", values_callable=_enum_values),
         index=True,
     )
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
@@ -118,7 +132,7 @@ class Job(TimestampMixin, Base):
     education_required: Mapped[str] = mapped_column(String(32), default="Any")
     description: Mapped[str] = mapped_column(Text)
     status: Mapped[JobStatus] = mapped_column(
-        Enum(JobStatus, name="job_status", values_callable=_enum_values),
+        CaseInsensitiveEnum(JobStatus, name="job_status", values_callable=_enum_values),
         default=JobStatus.DRAFT,
     )
     skills_weight: Mapped[int] = mapped_column(Integer, default=35)
@@ -168,12 +182,12 @@ class Resume(TimestampMixin, Base):
     byte_size: Mapped[int] = mapped_column(Integer)
     sha256: Mapped[str] = mapped_column(String(64))
     processing_status: Mapped[ProcessingStatus] = mapped_column(
-        Enum(ProcessingStatus, name="processing_status", values_callable=_enum_values),
+        CaseInsensitiveEnum(ProcessingStatus, name="processing_status", values_callable=_enum_values),
         default=ProcessingStatus.QUEUED,
         index=True,
     )
     needs_attention_reason: Mapped[AttentionReason | None] = mapped_column(
-        Enum(AttentionReason, name="attention_reason", values_callable=_enum_values),
+        CaseInsensitiveEnum(AttentionReason, name="attention_reason", values_callable=_enum_values),
         nullable=True,
     )
     parser_method: Mapped[str | None] = mapped_column(String(32))
@@ -222,7 +236,7 @@ class ResumeAnalysisRun(TimestampMixin, Base):
         Uuid(as_uuid=True), ForeignKey("resume_analysis_runs.id", ondelete="SET NULL"), nullable=True
     )
     status: Mapped[ResumeAnalysisStatus] = mapped_column(
-        Enum(
+        CaseInsensitiveEnum(
             ResumeAnalysisStatus,
             name="resume_analysis_status",
             values_callable=lambda statuses: [s.value for s in statuses],
@@ -260,7 +274,7 @@ class Application(TimestampMixin, Base):
         Uuid(as_uuid=True), ForeignKey("resumes.id", ondelete="RESTRICT"), index=True
     )
     status: Mapped[ApplicationStatus] = mapped_column(
-        Enum(
+        CaseInsensitiveEnum(
             ApplicationStatus,
             name="application_status",
             values_callable=lambda statuses: [status.value for status in statuses],
@@ -288,7 +302,7 @@ class ApplicationStatusHistory(Base):
         Uuid(as_uuid=True), ForeignKey("applications.id", ondelete="CASCADE"), index=True
     )
     from_status: Mapped[ApplicationStatus | None] = mapped_column(
-        Enum(
+        CaseInsensitiveEnum(
             ApplicationStatus,
             name="application_status",
             values_callable=lambda statuses: [status.value for status in statuses],
@@ -296,7 +310,7 @@ class ApplicationStatusHistory(Base):
         nullable=True,
     )
     to_status: Mapped[ApplicationStatus] = mapped_column(
-        Enum(
+        CaseInsensitiveEnum(
             ApplicationStatus,
             name="application_status",
             values_callable=lambda statuses: [status.value for status in statuses],
@@ -319,7 +333,7 @@ class EvaluationRun(TimestampMixin, Base):
         Uuid(as_uuid=True), ForeignKey("applications.id", ondelete="RESTRICT"), index=True
     )
     status: Mapped[EvaluationStatus] = mapped_column(
-        Enum(EvaluationStatus, name="evaluation_status", values_callable=_enum_values),
+        CaseInsensitiveEnum(EvaluationStatus, name="evaluation_status", values_callable=_enum_values),
         default=EvaluationStatus.QUEUED,
         index=True,
     )
@@ -379,7 +393,7 @@ class EvaluatedSkill(Base):
     )
     name: Mapped[str] = mapped_column(String(255))
     status: Mapped[EvaluatedSkillStatus] = mapped_column(
-        Enum(EvaluatedSkillStatus, name="evaluated_skill_status", values_callable=_enum_values)
+        CaseInsensitiveEnum(EvaluatedSkillStatus, name="evaluated_skill_status", values_callable=_enum_values)
     )
     evidence_ref: Mapped[str | None] = mapped_column(String(255))
 
@@ -402,10 +416,10 @@ class EvidenceClaim(Base):
     character_start: Mapped[int | None] = mapped_column(Integer)
     character_end: Mapped[int | None] = mapped_column(Integer)
     confidence: Mapped[EvidenceConfidence | None] = mapped_column(
-        Enum(EvidenceConfidence, name="evidence_confidence", values_callable=_enum_values)
+        CaseInsensitiveEnum(EvidenceConfidence, name="evidence_confidence", values_callable=_enum_values)
     )
     evidence_kind: Mapped[EvidenceKind | None] = mapped_column(
-        Enum(EvidenceKind, name="evidence_kind", values_callable=_enum_values)
+        CaseInsensitiveEnum(EvidenceKind, name="evidence_kind", values_callable=_enum_values)
     )
 
     match_result: Mapped[MatchResult] = relationship(back_populates="evidence_claims")

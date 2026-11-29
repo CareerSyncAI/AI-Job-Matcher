@@ -16,6 +16,22 @@ def init_db() -> None:
     settings = get_settings()
     if not settings.is_production:
         Base.metadata.create_all(bind=engine)
+        # Normalize legacy SQLite enum casing if any
+        if "sqlite" in settings.database_url:
+            from sqlalchemy import text
+            with engine.connect() as conn:
+                for table, col in [
+                    ("users", "role"),
+                    ("applications", "status"),
+                    ("jobs", "status"),
+                    ("resumes", "processing_status"),
+                    ("resumes", "needs_attention_reason"),
+                ]:
+                    try:
+                        conn.execute(text(f"UPDATE {table} SET {col} = lower({col}) WHERE {col} IS NOT NULL"))
+                        conn.commit()
+                    except Exception:
+                        pass
     else:
         logger.info("Production mode: schema migrations are managed via Alembic; skipping create_all.")
         return
