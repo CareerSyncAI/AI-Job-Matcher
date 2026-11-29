@@ -14,6 +14,8 @@ import platform
 import statistics
 import sys
 import time
+from collections import Counter
+from dataclasses import replace
 from importlib.metadata import version
 from pathlib import Path
 from typing import Any
@@ -21,17 +23,102 @@ from unittest.mock import Mock, patch
 
 SERVICE_ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = SERVICE_ROOT / "fixtures" / "evaluation" / "challenge_benchmark.json"
+EXPANDED_FIXTURE = FIXTURE.with_name("cross_domain_challenge.json")
+INDEPENDENT_FIXTURE = FIXTURE.with_name("independent_resume_challenge.json")
 
 if __name__ == "__main__":
     sys.path.insert(0, str(SERVICE_ROOT))
 
+from src.extractors.experience_extractor import ExperienceExtractor  # noqa: E402
+from src.extractors.skill_extractor import SkillExtractor  # noqa: E402
+from src.parsers.section_detector import SectionDetector  # noqa: E402
 from src.similarity.base import BaseSimilarityEngine, SemanticMatchOutput  # noqa: E402
 from src.similarity.baseline_matcher import BaselineSemanticMatcher  # noqa: E402
 from src.similarity.embedding_matcher import SentenceEmbeddingMatcher  # noqa: E402
 
 
-def load_groups() -> list[dict[str, Any]]:
-    return json.loads(FIXTURE.read_text(encoding="utf-8"))["groups"]
+def load_groups(*, expanded: bool = False) -> list[dict[str, Any]]:
+    groups = json.loads(FIXTURE.read_text(encoding="utf-8"))["groups"]
+    if expanded:
+        groups.extend(json.loads(EXPANDED_FIXTURE.read_text(encoding="utf-8"))["groups"])
+    return groups
+
+
+def load_independent_groups(split: str) -> list[dict[str, Any]]:
+    groups = json.loads(INDEPENDENT_FIXTURE.read_text(encoding="utf-8"))["groups"]
+    return [group for group in groups if group["split"] == split]
+
+
+def precision_recall_f1(tp: int, fp: int, fn: int) -> dict[str, float | None]:
+    return {
+        "precision": round(tp / (tp + fp), 4) if tp + fp else None,
+        "recall": round(tp / (tp + fn), 4) if tp + fn else None,
+        "f1": round(2 * tp / (2 * tp + fp + fn), 4) if tp + fp + fn else None,
+    }
+
+
+def extraction_metrics(groups: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    if groups is None:
+        fixture = json.loads(EXPANDED_FIXTURE.read_text(encoding="utf-8"))
+    else:
+        skill_cases = []
+        tenure_cases = []
+        for group in groups:
+            for case in group["cases"]:
+                skill_cases.append({
+                    "id": case["id"], "text": case["resume_text"], "expected": case["expected_skills"],
+                    "scope": set(case["expected_evidence"]),
+                    "expected_sections": set(case["candidate_profile"]["sections"]),
+                })
+                tenure_cases.append({
+                    "id": case["id"], "text": case["resume_text"], "expected_months": case["expected_months"],
+                })
+        fixture = {"skill_extraction": skill_cases, "tenure_extraction": tenure_cases}
+    detector = SectionDetector()
+    skills = SkillExtractor()
+    experience = ExperienceExtractor()
+    counts: Counter[str] = Counter(true_positives=0, false_positives=0, false_negatives=0)
+    skill_errors = []
+    section_errors = []
+    for case in fixture["skill_extraction"]:
+        sections = detector.split_sections(case["text"])
+        actual = {item["canonical_name"] for item in skills.extract_from_sections(sections)}
+        if "scope" in case:
+            actual &= case["scope"]
+            if missing_sections := case["expected_sections"] - sections.keys():
+                section_errors.append({"id": case["id"], "missing": sorted(missing_sections)})
+        expected = set(case["expected"])
+        extra, missing = actual - expected, expected - actual
+        counts.update(true_positives=len(actual & expected), false_positives=len(extra), false_negatives=len(missing))
+        if extra or missing:
+            skill_errors.append({"id": case["id"], "extra": sorted(extra), "missing": sorted(missing)})
+
+    tenure_cases = fixture["tenure_extraction"]
+    tenure_errors = []
+    for case in tenure_cases:
+        months = experience.extract(case["text"])["total_experience_months"]
+        if months != case["expected_months"]:
+            tenure_errors.append({"id": case["id"], "actual_months": months, "expected_months": case["expected_months"]})
+    report = {
+        "skills": {
+            "cases": len(fixture["skill_extraction"]),
+            **counts,
+            **precision_recall_f1(counts["true_positives"], counts["false_positives"], counts["false_negatives"]),
+            "mismatches": skill_errors,
+        },
+        "professional_tenure": {
+            "cases": len(tenure_cases),
+            "exact_matches": len(tenure_cases) - len(tenure_errors),
+            "mean_absolute_error_months": round(sum(abs(e["actual_months"] - e["expected_months"]) for e in tenure_errors) / len(tenure_cases), 4),
+            "mismatches": tenure_errors,
+        },
+    }
+    if groups is not None:
+        report["section_attribution"] = {
+            "cases": len(fixture["skill_extraction"]),
+            "mismatches": section_errors,
+        }
+    return report
 
 
 def run_groups(
@@ -106,7 +193,11 @@ def evidence_metrics(
                 else:
                     counts["true_negatives"] += int(row is not None)
 
-    return {**counts, "mismatches": mismatches}
+    return {
+        **counts,
+        **precision_recall_f1(counts["true_positives"], counts["false_positives"], counts["false_negatives"]),
+        "mismatches": mismatches,
+    }
 
 
 def ordered_results(
@@ -189,6 +280,25 @@ def characterize(
     }
 
 
+def fusion_control(
+    groups: list[dict[str, Any]],
+    lexical: dict[str, SemanticMatchOutput],
+    dense: dict[str, SemanticMatchOutput],
+) -> dict[str, Any]:
+    """Compare fixed equal fusion on both ranking tasks without changing service scores."""
+    fused = {
+        case_id: replace(output, raw_similarity=(output.raw_similarity + dense[case_id].raw_similarity) / 2)
+        for case_id, output in lexical.items()
+    }
+    return {
+        "topical": ordered_results(groups, fused, "semantic_order", "raw_similarity"),
+        "qualification": ordered_results(groups, fused, "qualification_order", "raw_similarity"),
+        "qualification_mandatory_first": ordered_results(
+            groups, fused, "qualification_order", "raw_similarity", required_first=True
+        ),
+    }
+
+
 def failure_probes(
     groups: list[dict[str, Any]], baseline: dict[str, SemanticMatchOutput]
 ) -> dict[str, Any]:
@@ -242,6 +352,10 @@ def failure_probes(
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repeats", type=int, default=3, help="Warm timing rounds per engine")
+    parser.add_argument("--lexical-only", action="store_true", help="Measure or validate the deterministic engine without loading a model")
+    datasets = parser.add_mutually_exclusive_group()
+    datasets.add_argument("--expanded", action="store_true", help="Include cross-domain and extraction cases")
+    datasets.add_argument("--split", choices=("development", "held_out"), help="Evaluate the separate resume challenge")
     args = parser.parse_args()
     if args.repeats < 1:
         parser.error("--repeats must be at least 1")
@@ -249,7 +363,7 @@ def main() -> None:
     os.environ.setdefault("HF_HUB_OFFLINE", "1")
     os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
 
-    groups = load_groups()
+    groups = load_independent_groups(args.split) if args.split else load_groups(expanded=args.expanded)
     first_job = groups[0]["job_requisition"]
     first_profile = groups[0]["cases"][0]["candidate_profile"]
 
@@ -258,17 +372,30 @@ def main() -> None:
     baseline.match(first_profile, first_job)
     baseline_cold = (time.perf_counter() - started) * 1000
 
+    baseline_latencies: list[float] = []
+    for _ in range(args.repeats):
+        baseline_outputs, latencies = run_groups(baseline, groups)
+        baseline_latencies.extend(latencies)
+    if args.lexical_only:
+        report = {
+            "cases": len(baseline_outputs),
+            "samples": len(baseline_latencies),
+            "baseline_warm_ms": distribution(baseline_latencies),
+            "baseline": characterize(groups, baseline_outputs),
+        }
+        if args.split:
+            report["extraction"] = extraction_metrics(groups)
+        elif args.expanded:
+            report["extraction"] = extraction_metrics()
+        print(json.dumps(report, indent=2))
+        return
+
     started = time.perf_counter()
     embedding = SentenceEmbeddingMatcher(fallback_enabled=False, lazy_load=False)
     embedding_load = (time.perf_counter() - started) * 1000
     started = time.perf_counter()
     first_embedding = embedding.match(first_profile, first_job)
     embedding_first_match = (time.perf_counter() - started) * 1000
-
-    baseline_latencies: list[float] = []
-    for _ in range(args.repeats):
-        baseline_outputs, latencies = run_groups(baseline, groups)
-        baseline_latencies.extend(latencies)
 
     # Discard common initialization costs above, then compare identical cases with
     # a cleared cache per request or a cache primed for every requisition.
@@ -304,7 +431,12 @@ def main() -> None:
         ],
     }
 
+    dataset_name = {
+        "development": "provisional_synthetic_development",
+        "held_out": "provisional_synthetic_former_holdout_regression",
+    }.get(args.split, "synthetic_regression")
     report = {
+        "dataset": dataset_name,
         "environment": {
             "python": platform.python_version(),
             "platform": platform.platform(),
@@ -329,13 +461,19 @@ def main() -> None:
         },
         "cache": {
             "entries_after_warm_run": warm_cache_entries,
+            "estimated_bytes_after_warm_run": embedding._job_embedding_cache.size_bytes,
             "scores_and_evidence_match": True,
         },
         "baseline": characterize(groups, baseline_outputs),
         "embedding": characterize(groups, embedding_outputs),
+        "fixed_equal_fusion": fusion_control(groups, baseline_outputs, embedding_outputs),
         "evidence_parity": parity,
         "failure_probes": failure_probes(groups, baseline_outputs),
     }
+    if args.split:
+        report["extraction"] = extraction_metrics(groups)
+    elif args.expanded:
+        report["extraction"] = extraction_metrics()
     print(json.dumps(report, indent=2))
 
 

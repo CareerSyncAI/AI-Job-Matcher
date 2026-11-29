@@ -163,9 +163,10 @@ def evaluate_engine_on_split(
         for tier, vals in tier_scores.items()
     }
 
-    return {
+    report = {
         "sample_size": len(pairs),
         "spearman_rho": round(rho, 4),
+        "raw_spearman_rho": round(compute_spearman_rho(raw_sims, ordinals), 4),
         "pearson_r": round(pearson, 4),
         "pairwise_accuracy_pct": round(pairwise_acc, 2),
         "tier_mean_scores": tier_means,
@@ -178,6 +179,12 @@ def evaluate_engine_on_split(
             "max": round(float(np.max(latencies)), 2)
         }
     }
+    if not is_embedding:
+        # Freeze the pre-AI3 display transform as an ablation on the same raw inputs.
+        legacy_scores = [round(min(100.0, score * 180.0), 1) for score in raw_sims]
+        report["legacy_capped_spearman_rho"] = round(compute_spearman_rho(legacy_scores, ordinals), 4)
+        report["legacy_capped_pairwise_accuracy_pct"] = round(compute_pairwise_accuracy(legacy_scores, ordinals), 2)
+    return report
 
 
 def main():

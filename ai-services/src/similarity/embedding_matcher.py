@@ -29,9 +29,24 @@ import numpy as np
 
 from src.similarity.base import BaseSimilarityEngine, SemanticMatchOutput
 from src.similarity.baseline_matcher import BaselineSemanticMatcher
-from src.similarity.evidence import evaluate_skill_evidence, unique_skill_items
+from src.similarity.evidence import (
+    distinct_text_lines,
+    evaluate_skill_evidence,
+    skill_key,
+    unique_candidate_skills,
+    unique_skill_items,
+)
 
 logger = logging.getLogger("careersync.similarity.embedding")
+
+
+def _valid_embedding_matrix(value: Any, row_count: int) -> np.ndarray:
+    matrix = np.asarray(value)
+    if matrix.ndim != 2 or matrix.shape[0] != row_count or matrix.shape[1] == 0:
+        raise ValueError("Encoder returned an empty or incorrectly shaped embedding matrix.")
+    if not np.isfinite(matrix).all() or not np.any(matrix, axis=1).all():
+        raise ValueError("Encoder returned a non-finite or zero embedding vector.")
+    return matrix
 
 
 class _BoundedJobEmbeddingCache:
@@ -164,18 +179,17 @@ class SentenceEmbeddingMatcher(BaseSimilarityEngine):
         if self._model is not None:
             return self._model
 
-        if self._load_failed:
-            raise RuntimeError(f"Embedding model initialization previously failed: {self._load_error_msg}")
-
         with self._load_lock:
             if self._model is not None:
                 return self._model
+            if self._load_failed:
+                raise RuntimeError(f"Embedding model initialization previously failed: {self._load_error_msg}")
 
             try:
                 logger.info(f"Loading embedding model '{self.model_id}' (revision: {self.model_revision}) on {self.device}...")
                 from sentence_transformers import SentenceTransformer
 
-                kwargs: dict[str, Any] = {"device": self.device}
+                kwargs: dict[str, Any] = {"device": self.device, "local_files_only": True}
                 if self.cache_dir:
                     kwargs["cache_folder"] = self.cache_dir
                 if self.model_revision:
@@ -184,8 +198,6 @@ class SentenceEmbeddingMatcher(BaseSimilarityEngine):
                 model = SentenceTransformer(self.model_id, **kwargs)
                 dim = getattr(model, "get_embedding_dimension", lambda: self.DEFAULT_DIMENSIONS)()
                 self.vector_dimensions = int(dim)
-                self._model = model
-
                 # Cache tokenizer from model if present
                 if hasattr(model, "tokenizer") and model.tokenizer is not None:
                     self._tokenizer = model.tokenizer
@@ -194,12 +206,13 @@ class SentenceEmbeddingMatcher(BaseSimilarityEngine):
                     except Exception:
                         pass
 
+                self._model = model
                 logger.info(f"Model '{self.model_id}' loaded successfully. Vector dim: {self.vector_dimensions}")
-                return self._model
+                return model
             except Exception as exc:
                 self._load_failed = True
-                self._load_error_msg = f"{type(exc).__name__}: {exc!s}"
-                logger.error(f"Failed to load embedding model '{self.model_id}': {self._load_error_msg}")
+                self._load_error_msg = "Cached embedding model could not be initialized. Check its pinned revision and restart after preparing the cache."
+                logger.error(f"Failed to load cached embedding model '{self.model_id}': {exc!s}")
                 raise RuntimeError(self._load_error_msg) from exc
 
     def _get_tokenizer(self) -> Any:
@@ -221,7 +234,7 @@ class SentenceEmbeddingMatcher(BaseSimilarityEngine):
 
             try:
                 from transformers import AutoTokenizer
-                kwargs: dict[str, Any] = {}
+                kwargs: dict[str, Any] = {"local_files_only": True}
                 if self.cache_dir:
                     kwargs["cache_dir"] = self.cache_dir
                 if self.model_revision:
@@ -278,6 +291,7 @@ class SentenceEmbeddingMatcher(BaseSimilarityEngine):
                     normalize_embeddings=True,
                     show_progress_bar=False
                 )
+                cand_embeddings = _valid_embedding_matrix(cand_embeddings, len(cand_chunks))
                 job_embeddings = self._encode_job_chunks(model, job_chunks)
 
                 # 3. Compute cosine similarity between normalized embeddings
@@ -343,7 +357,7 @@ class SentenceEmbeddingMatcher(BaseSimilarityEngine):
                     "raw_cosine_clamped": round(raw_sim, 4),
                     "raw_similarity_definition": "Clamped cosine similarity [0.0, 1.0] for v1.1.0 contract compatibility.",
                     "unclamped_cosine_definition": "Unbounded mathematical cosine similarity in [-1.0, 1.0]. Negative values indicate opposing vectors.",
-                    "similarity_index_definition": "Calibrated 0-100 alignment index for recruiter UI presentation; not a hiring probability.",
+                    "similarity_index_definition": "0-100 clamped cosine alignment index for diagnostics; not a hiring probability.",
                     "candidate_tokens_total": cand_tokens,
                     "job_tokens_total": job_tokens,
                     "candidate_chunks_identified": cand_meta["total_identified"],
@@ -400,6 +414,7 @@ class SentenceEmbeddingMatcher(BaseSimilarityEngine):
                     normalize_embeddings=True,
                     show_progress_bar=False,
                 )
+                encoded = _valid_embedding_matrix(encoded, len(missing_keys))
                 encoded_by_key = {}
                 for key, vector in zip(missing_keys, encoded, strict=True):
                     self._job_embedding_cache.put(key, vector)
@@ -433,9 +448,10 @@ class SentenceEmbeddingMatcher(BaseSimilarityEngine):
 
     def _chunk_candidate_profile_detailed(self, profile: dict[str, Any]) -> dict[str, Any]:
         """Produce structured, tokenizer-aware chunks with complete diagnostic metadata."""
-        headline = (profile.get("headline", "") or "").strip()
-        skills = unique_skill_items(profile.get("skills", []) or [])
-        summary = (profile.get("experience_summary", "") or "").strip()
+        skills = unique_candidate_skills(profile.get("skills"))
+        labels = {skill_key(skill) for skill in skills}
+        seen: set[str] = set()
+        headline = "\n".join(distinct_text_lines(profile.get("headline") or "", labels, seen))
         sections_dict = profile.get("sections") if isinstance(profile.get("sections"), dict) else {}
 
         chunk_records: list[tuple[str, str]] = []  # (chunk_text, section_name)
@@ -459,7 +475,7 @@ class SentenceEmbeddingMatcher(BaseSimilarityEngine):
             for sec_name, sec_content in sections_dict.items():
                 if not sec_content or not isinstance(sec_content, str):
                     continue
-                content_clean = sec_content.strip()
+                content_clean = "\n".join(distinct_text_lines(sec_content, labels, seen))
                 if not content_clean:
                     continue
                 sec_chunks, sec_tokens = self._chunk_text_by_tokens(
@@ -468,8 +484,9 @@ class SentenceEmbeddingMatcher(BaseSimilarityEngine):
                 for c in sec_chunks:
                     chunk_records.append((c, sec_name))
                 total_tokens += sec_tokens
-        elif summary:
-            # Fallback to experience_summary
+        if not any(section != "header" for _, section in chunk_records) and (
+            summary := "\n".join(distinct_text_lines(profile.get("experience_summary") or "", labels, seen))
+        ):
             sum_chunks, sum_tokens = self._chunk_text_by_tokens(
                 summary, prefix="[Experience Summary]"
             )

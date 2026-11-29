@@ -1,0 +1,1147 @@
+{
+  "metadata": {
+    "version": "1.0.0",
+    "annotation_status": "provisional_single_author",
+    "provenance": "Original synthetic scenarios assembled for a local evaluation challenge. No applicant records or independent human judgments.",
+    "protocol": "benchmarks/independent-resume-evaluation.md"
+  },
+  "groups": [
+    {
+      "id": "edge-ops",
+      "split": "development",
+      "job_requisition": {
+        "title": "Edge Platform Specialist",
+        "description": "Maintain Terraform-managed infrastructure and triage deployment incidents for distributed edge sites.",
+        "required_skills": [
+          "Terraform"
+        ],
+        "preferred_skills": [
+          "Docker"
+        ]
+      },
+      "cases": [
+        {
+          "id": "edge-ops-direct",
+          "candidate_profile": {
+            "sections": {
+              "experience": "Infrastructure Engineer at Cedar | Jan 2021 - Dec 2023\nImplemented Terraform modules for thirty branch routers and deployed Docker services for on-site analytics."
+            }
+          },
+          "resume_text": "Technical Experience\nInfrastructure Engineer at Cedar | Jan 2021 - Dec 2023\nImplemented Terraform modules for thirty branch routers and deployed Docker services for on-site analytics.",
+          "expected_evidence": {
+            "Terraform": "supported",
+            "Docker": "supported"
+          },
+          "expected_skills": [
+            "Terraform",
+            "Docker"
+          ],
+          "expected_months": 35,
+          "rationale": "Named tools are used in dated work."
+        },
+        {
+          "id": "edge-ops-adjacent",
+          "candidate_profile": {
+            "sections": {
+              "experience": "Cloud Engineer at North | Jan 2022 - Dec 2023\nOperated regional infrastructure using CloudFormation and built Docker images for edge collectors."
+            }
+          },
+          "resume_text": "Work History\nCloud Engineer at North | Jan 2022 - Dec 2023\nOperated regional infrastructure using CloudFormation and built Docker images for edge collectors.",
+          "expected_evidence": {
+            "Terraform": "not_detected",
+            "Docker": "supported"
+          },
+          "expected_skills": [
+            "Docker"
+          ],
+          "expected_months": 23,
+          "rationale": "Infrastructure provisioning transfers. Neither use of Terraform nor equivalence is established."
+        },
+        {
+          "id": "edge-ops-control",
+          "candidate_profile": {
+            "sections": {
+              "education": "Certificate in public administration. Coursework concerned local government records and civic notices."
+            }
+          },
+          "resume_text": "Education\nCertificate in public administration. Coursework concerned local government records and civic notices.",
+          "expected_evidence": {
+            "Terraform": "not_detected",
+            "Docker": "not_detected"
+          },
+          "expected_skills": [],
+          "expected_months": 0,
+          "rationale": "Education addresses unrelated work."
+        }
+      ],
+      "semantic_order": [
+        [
+          "edge-ops-direct",
+          "edge-ops-control",
+          "The direct profile describes the work targeted by the job."
+        ],
+        [
+          "edge-ops-adjacent",
+          "edge-ops-control",
+          "The adjacent profile applies a relevant workflow or domain skill."
+        ]
+      ],
+      "qualification_order": [
+        [
+          "edge-ops-direct",
+          "edge-ops-adjacent",
+          "The direct profile demonstrates the named mandatory skill."
+        ],
+        [
+          "edge-ops-direct",
+          "edge-ops-control",
+          "The direct profile demonstrates the named mandatory skill while the control does not."
+        ]
+      ]
+    },
+    {
+      "id": "forecast-demand",
+      "split": "development",
+      "job_requisition": {
+        "title": "Demand Modeling Associate",
+        "description": "Build and validate demand forecasts in Python. Forecast reporting and evaluation support inventory decisions.",
+        "required_skills": [
+          "Python"
+        ],
+        "preferred_skills": [
+          "Machine Learning"
+        ]
+      },
+      "cases": [
+        {
+          "id": "forecast-demand-direct",
+          "candidate_profile": {
+            "sections": {
+              "projects": "Built Python pipelines to clean weekly demand data and developed machine learning forecasts for perishable inventory."
+            }
+          },
+          "resume_text": "Capstone Projects\nBuilt Python pipelines to clean weekly demand data and developed machine learning forecasts for perishable inventory.",
+          "expected_evidence": {
+            "Python": "supported",
+            "Machine Learning": "supported"
+          },
+          "expected_skills": [
+            "Python",
+            "Machine Learning"
+          ],
+          "expected_months": 0,
+          "rationale": "A capstone demonstrates the tools without employment."
+        },
+        {
+          "id": "forecast-demand-adjacent",
+          "candidate_profile": {
+            "sections": {
+              "experience": "Inventory Planner at Quill | Jan 2020 - Dec 2023\nDeveloped spreadsheet demand forecasts for fresh food deliveries."
+            }
+          },
+          "resume_text": "Work Experience\nInventory Planner at Quill | Jan 2020 - Dec 2023\nDeveloped spreadsheet demand forecasts for fresh food deliveries.",
+          "expected_evidence": {
+            "Python": "not_detected",
+            "Machine Learning": "not_detected"
+          },
+          "expected_skills": [],
+          "expected_months": 47,
+          "rationale": "Forecasting is transferable. The named tools are absent."
+        },
+        {
+          "id": "forecast-demand-control",
+          "candidate_profile": {
+            "sections": {
+              "summary": "Learning Python for a potential career shift. Coordinated volunteer theatre rehearsals."
+            }
+          },
+          "resume_text": "Summary\nLearning Python for a potential career shift. Coordinated volunteer theatre rehearsals.",
+          "expected_evidence": {
+            "Python": "insufficient_information",
+            "Machine Learning": "not_detected"
+          },
+          "expected_skills": [
+            "Python"
+          ],
+          "expected_months": 0,
+          "rationale": "Learning is distinct from demonstrated proficiency."
+        }
+      ],
+      "semantic_order": [
+        [
+          "forecast-demand-direct",
+          "forecast-demand-control",
+          "The direct profile describes the work targeted by the job."
+        ],
+        [
+          "forecast-demand-adjacent",
+          "forecast-demand-control",
+          "The adjacent profile applies a relevant workflow or domain skill."
+        ]
+      ],
+      "qualification_order": [
+        [
+          "forecast-demand-direct",
+          "forecast-demand-adjacent",
+          "The direct profile demonstrates the named mandatory skill."
+        ],
+        [
+          "forecast-demand-direct",
+          "forecast-demand-control",
+          "The direct profile demonstrates the named mandatory skill while the control does not."
+        ]
+      ]
+    },
+    {
+      "id": "supplier-ledger",
+      "split": "development",
+      "job_requisition": {
+        "title": "Supplier Payments Specialist",
+        "description": "Reconcile supplier invoices, maintain accounts payable and explain payment discrepancies. General ledger experience is desirable.",
+        "required_skills": [
+          "Accounts Payable"
+        ],
+        "preferred_skills": [
+          "General Ledger"
+        ]
+      },
+      "cases": [
+        {
+          "id": "supplier-ledger-direct",
+          "candidate_profile": {
+            "sections": {
+              "experience": "Payment Analyst at Pine | Jan 2019 - Dec 2021\nManaged AP invoices and maintained the general ledger during close."
+            }
+          },
+          "resume_text": "Accounting Experience\nPayment Analyst at Pine | Jan 2019 - Dec 2021\nManaged AP invoices and maintained the general ledger during close.",
+          "expected_evidence": {
+            "Accounts Payable": "supported",
+            "General Ledger": "supported"
+          },
+          "expected_skills": [
+            "Accounts Payable",
+            "General Ledger"
+          ],
+          "expected_months": 35,
+          "rationale": "AP modifies invoices and the ledger is documented."
+        },
+        {
+          "id": "supplier-ledger-adjacent",
+          "candidate_profile": {
+            "sections": {
+              "experience": "Billing Clerk at Fern | Jan 2022 - Dec 2023\nReconciled customer balances and maintained the general ledger for merchant receipts."
+            }
+          },
+          "resume_text": "Work Experience\nBilling Clerk at Fern | Jan 2022 - Dec 2023\nReconciled customer balances and maintained the general ledger for merchant receipts.",
+          "expected_evidence": {
+            "Accounts Payable": "not_detected",
+            "General Ledger": "supported"
+          },
+          "expected_skills": [
+            "General Ledger"
+          ],
+          "expected_months": 23,
+          "rationale": "Ledger and adjacent billing work are relevant without payable duties."
+        },
+        {
+          "id": "supplier-ledger-control",
+          "candidate_profile": {
+            "sections": {
+              "projects": "Built AP Physics circuit demonstrations for a student electronics workshop. Tutored first-year calculus."
+            }
+          },
+          "resume_text": "Academic Projects\nBuilt AP Physics circuit demonstrations for a student electronics workshop. Tutored first-year calculus.",
+          "expected_evidence": {
+            "Accounts Payable": "not_detected",
+            "General Ledger": "not_detected"
+          },
+          "expected_skills": [],
+          "expected_months": 0,
+          "rationale": "AP names a school subject."
+        }
+      ],
+      "semantic_order": [
+        [
+          "supplier-ledger-direct",
+          "supplier-ledger-control",
+          "The direct profile describes the work targeted by the job."
+        ],
+        [
+          "supplier-ledger-adjacent",
+          "supplier-ledger-control",
+          "The adjacent profile applies a relevant workflow or domain skill."
+        ]
+      ],
+      "qualification_order": [
+        [
+          "supplier-ledger-direct",
+          "supplier-ledger-adjacent",
+          "The direct profile demonstrates the named mandatory skill."
+        ],
+        [
+          "supplier-ledger-direct",
+          "supplier-ledger-control",
+          "The direct profile demonstrates the named mandatory skill while the control does not."
+        ]
+      ]
+    },
+    {
+      "id": "clinic-records",
+      "split": "development",
+      "job_requisition": {
+        "title": "Community Clinic Documentation Assistant",
+        "description": "Maintain electronic health records and document follow-up care in an outpatient clinic.",
+        "required_skills": [
+          "Electronic Health Records"
+        ],
+        "preferred_skills": [
+          "Patient Care"
+        ]
+      },
+      "cases": [
+        {
+          "id": "clinic-records-direct",
+          "candidate_profile": {
+            "sections": {
+              "experience": "Clinic Assistant at Briar | Jan 2021 - Dec 2023\nUsed electronic health records to follow up on appointments and managed direct patient care."
+            }
+          },
+          "resume_text": "Clinical Experience\nClinic Assistant at Briar | Jan 2021 - Dec 2023\nUsed electronic health records to follow up on appointments and managed direct patient care.",
+          "expected_evidence": {
+            "Electronic Health Records": "supported",
+            "Patient Care": "supported"
+          },
+          "expected_skills": [
+            "Electronic Health Records",
+            "Patient Care"
+          ],
+          "expected_months": 35,
+          "rationale": "The applicant reports use and care."
+        },
+        {
+          "id": "clinic-records-adjacent",
+          "candidate_profile": {
+            "sections": {
+              "projects": "Managed patient care tasks on a supervised clinical rotation and maintained paper charts."
+            }
+          },
+          "resume_text": "Clinical Rotations\nManaged patient care tasks on a supervised clinical rotation and maintained paper charts.",
+          "expected_evidence": {
+            "Electronic Health Records": "not_detected",
+            "Patient Care": "supported"
+          },
+          "expected_skills": [
+            "Patient Care"
+          ],
+          "expected_months": 0,
+          "rationale": "Paper charting transfers without implying electronic records use."
+        },
+        {
+          "id": "clinic-records-control",
+          "candidate_profile": {
+            "sections": {
+              "summary": "Inventory labels, shelf maps and bookseller returns. EHR | EHR | Electronic health records | patient care."
+            }
+          },
+          "resume_text": "Summary\nInventory labels, shelf maps and bookseller returns. EHR | EHR | Electronic health records | patient care.",
+          "expected_evidence": {
+            "Electronic Health Records": "insufficient_information",
+            "Patient Care": "insufficient_information"
+          },
+          "expected_skills": [
+            "Electronic Health Records",
+            "Patient Care"
+          ],
+          "expected_months": 0,
+          "rationale": "The keyword list supplies named entities without candidate activity."
+        }
+      ],
+      "semantic_order": [
+        [
+          "clinic-records-direct",
+          "clinic-records-control",
+          "The direct profile describes the work targeted by the job."
+        ],
+        [
+          "clinic-records-adjacent",
+          "clinic-records-control",
+          "The adjacent profile applies a relevant workflow or domain skill."
+        ]
+      ],
+      "qualification_order": [
+        [
+          "clinic-records-direct",
+          "clinic-records-adjacent",
+          "The direct profile demonstrates the named mandatory skill."
+        ],
+        [
+          "clinic-records-direct",
+          "clinic-records-control",
+          "The direct profile demonstrates the named mandatory skill while the control does not."
+        ]
+      ]
+    },
+    {
+      "id": "delivery-risk",
+      "split": "development",
+      "job_requisition": {
+        "title": "Risk and Delivery Analyst",
+        "description": "Maintain a project risk register and develop realistic schedules for stakeholder handoffs.",
+        "required_skills": [
+          "Risk Management"
+        ],
+        "preferred_skills": [
+          "Project Planning"
+        ]
+      },
+      "cases": [
+        {
+          "id": "delivery-risk-direct",
+          "candidate_profile": {
+            "sections": {
+              "experience": "Delivery Analyst at Haze | Jan 2020 - Dec 2022\nLed project risk management and maintained a project plan for a customer rollout."
+            }
+          },
+          "resume_text": "Consulting Experience\nDelivery Analyst at Haze | Jan 2020 - Dec 2022\nLed project risk management and maintained a project plan for a customer rollout.",
+          "expected_evidence": {
+            "Risk Management": "supported",
+            "Project Planning": "supported"
+          },
+          "expected_skills": [
+            "Risk Management",
+            "Project Planning"
+          ],
+          "expected_months": 35,
+          "rationale": "Both skills attach to candidate work."
+        },
+        {
+          "id": "delivery-risk-adjacent",
+          "candidate_profile": {
+            "sections": {
+              "experience": "Release Coordinator at Elm | Jan 2021 - Dec 2023\nManaged a project plan and tracked customer handoffs while consolidating a release checklist."
+            }
+          },
+          "resume_text": "Professional Experience\nRelease Coordinator at Elm | Jan 2021 - Dec 2023\nManaged a project plan and tracked customer handoffs while consolidating a release checklist.",
+          "expected_evidence": {
+            "Risk Management": "not_detected",
+            "Project Planning": "supported"
+          },
+          "expected_skills": [
+            "Project Planning"
+          ],
+          "expected_months": 35,
+          "rationale": "Planning supports delivery transfer without the risk practice."
+        },
+        {
+          "id": "delivery-risk-control",
+          "candidate_profile": {
+            "sections": {
+              "summary": "Claims 14 years of project management. No experience with risk management. Trained drivers on vehicle inspection routines."
+            }
+          },
+          "resume_text": "Summary\nClaims 14 years of project management. No experience with risk management. Trained drivers on vehicle inspection routines.",
+          "expected_evidence": {
+            "Risk Management": "not_detected",
+            "Project Planning": "not_detected"
+          },
+          "expected_skills": [
+            "Risk Management"
+          ],
+          "expected_months": 0,
+          "rationale": "The calendar span is unsupported and the required skill is explicitly denied."
+        }
+      ],
+      "semantic_order": [
+        [
+          "delivery-risk-direct",
+          "delivery-risk-control",
+          "The direct profile describes the work targeted by the job."
+        ],
+        [
+          "delivery-risk-adjacent",
+          "delivery-risk-control",
+          "The adjacent profile applies a relevant workflow or domain skill."
+        ]
+      ],
+      "qualification_order": [
+        [
+          "delivery-risk-direct",
+          "delivery-risk-adjacent",
+          "The direct profile demonstrates the named mandatory skill."
+        ],
+        [
+          "delivery-risk-direct",
+          "delivery-risk-control",
+          "The direct profile demonstrates the named mandatory skill while the control does not."
+        ]
+      ]
+    },
+    {
+      "id": "ledger-close",
+      "split": "held_out",
+      "job_requisition": {
+        "title": "Close and Reconciliation Associate",
+        "description": "Perform bank reconciliations, investigate cash exceptions and support monthly close with financial reporting.",
+        "required_skills": [
+          "Bank Reconciliation"
+        ],
+        "preferred_skills": [
+          "Financial Reporting"
+        ]
+      },
+      "cases": [
+        {
+          "id": "ledger-close-direct",
+          "candidate_profile": {
+            "sections": {
+              "experience": "Cash Analyst at Moss | Feb 2020 - Feb 2022\nMaintained bank reconciliations and developed financial reporting for branch controllers.\nClose Analyst at Cedar | Feb 2021 - Feb 2023\nLed month-end audit follow-up."
+            }
+          },
+          "resume_text": "Accounting Experience\nCash Analyst at Moss | Feb 2020 - Feb 2022\nMaintained bank reconciliations and developed financial reporting for branch controllers.\nClose Analyst at Cedar | Feb 2021 - Feb 2023\nLed month-end audit follow-up.",
+          "expected_evidence": {
+            "Bank Reconciliation": "supported",
+            "Financial Reporting": "supported"
+          },
+          "expected_skills": [
+            "Bank Reconciliation",
+            "Financial Reporting"
+          ],
+          "expected_months": 36,
+          "rationale": "Overlapping roles contribute a three-year union."
+        },
+        {
+          "id": "ledger-close-adjacent",
+          "candidate_profile": {
+            "sections": {
+              "experience": "Expense Analyst at Juniper | Jan 2020 - Dec 2021\nBuilt financial reporting for expense exceptions and managed supplier statement reviews."
+            }
+          },
+          "resume_text": "Work History\nExpense Analyst at Juniper | Jan 2020 - Dec 2021\nBuilt financial reporting for expense exceptions and managed supplier statement reviews.",
+          "expected_evidence": {
+            "Bank Reconciliation": "not_detected",
+            "Financial Reporting": "supported"
+          },
+          "expected_skills": [
+            "Financial Reporting"
+          ],
+          "expected_months": 23,
+          "rationale": "Close-adjacent reporting without a bank account reconciliation."
+        },
+        {
+          "id": "ledger-close-control",
+          "candidate_profile": {
+            "sections": {
+              "summary": "Studying bank reconciliation. Designed ceramic mold fixtures and shipped custom lamps."
+            }
+          },
+          "resume_text": "Summary\nStudying bank reconciliation. Designed ceramic mold fixtures and shipped custom lamps.",
+          "expected_evidence": {
+            "Bank Reconciliation": "insufficient_information",
+            "Financial Reporting": "not_detected"
+          },
+          "expected_skills": [
+            "Bank Reconciliation"
+          ],
+          "expected_months": 0,
+          "rationale": "Study is the only overlap."
+        }
+      ],
+      "semantic_order": [
+        [
+          "ledger-close-direct",
+          "ledger-close-control",
+          "The direct profile describes the work targeted by the job."
+        ],
+        [
+          "ledger-close-adjacent",
+          "ledger-close-control",
+          "The adjacent profile applies a relevant workflow or domain skill."
+        ]
+      ],
+      "qualification_order": [
+        [
+          "ledger-close-direct",
+          "ledger-close-adjacent",
+          "The direct profile demonstrates the named mandatory skill."
+        ],
+        [
+          "ledger-close-direct",
+          "ledger-close-control",
+          "The direct profile demonstrates the named mandatory skill while the control does not."
+        ]
+      ]
+    },
+    {
+      "id": "etl-delivery",
+      "split": "held_out",
+      "job_requisition": {
+        "title": "Data Pipeline Support Engineer",
+        "description": "Build Apache Airflow workflows and use SQL to monitor extract loads for operations reporting.",
+        "required_skills": [
+          "Airflow"
+        ],
+        "preferred_skills": [
+          "SQL"
+        ]
+      },
+      "cases": [
+        {
+          "id": "etl-delivery-direct",
+          "candidate_profile": {
+            "sections": {
+              "experience": "Data Engineer at Ink | Jan 2020 - Dec 2023\nMaintained Airflow schedules for extract workflows and used SQL to inspect pipeline failures."
+            }
+          },
+          "resume_text": "Professional Experience\nData Engineer at Ink | Jan 2020 - Dec 2023\nMaintained Airflow schedules for extract workflows and used SQL to inspect pipeline failures.",
+          "expected_evidence": {
+            "Airflow": "supported",
+            "SQL": "supported"
+          },
+          "expected_skills": [
+            "Airflow",
+            "SQL"
+          ],
+          "expected_months": 47,
+          "rationale": "Both requirements attach to dated pipeline work."
+        },
+        {
+          "id": "etl-delivery-adjacent",
+          "candidate_profile": {
+            "sections": {
+              "experience": "Reporting Engineer at Tile | Jan 2022 - Dec 2023\nMaintained Prefect data workflows and used SQL to reconcile failed loads."
+            }
+          },
+          "resume_text": "Work History\nReporting Engineer at Tile | Jan 2022 - Dec 2023\nMaintained Prefect data workflows and used SQL to reconcile failed loads.",
+          "expected_evidence": {
+            "Airflow": "not_detected",
+            "SQL": "supported"
+          },
+          "expected_skills": [
+            "SQL"
+          ],
+          "expected_months": 23,
+          "rationale": "Orchestration transfers from Prefect without claiming Airflow."
+        },
+        {
+          "id": "etl-delivery-control",
+          "candidate_profile": {
+            "sections": {
+              "summary": "Managed museum collections and archives. The vendor used Airflow for file transfers."
+            }
+          },
+          "resume_text": "Summary\nManaged museum collections and archives. The vendor used Airflow for file transfers.",
+          "expected_evidence": {
+            "Airflow": "insufficient_information",
+            "SQL": "not_detected"
+          },
+          "expected_skills": [
+            "Airflow"
+          ],
+          "expected_months": 0,
+          "rationale": "The named tool belongs to a third party."
+        }
+      ],
+      "semantic_order": [
+        [
+          "etl-delivery-direct",
+          "etl-delivery-control",
+          "The direct profile describes the work targeted by the job."
+        ],
+        [
+          "etl-delivery-adjacent",
+          "etl-delivery-control",
+          "The adjacent profile applies a relevant workflow or domain skill."
+        ]
+      ],
+      "qualification_order": [
+        [
+          "etl-delivery-direct",
+          "etl-delivery-adjacent",
+          "The direct profile demonstrates the named mandatory skill."
+        ],
+        [
+          "etl-delivery-direct",
+          "etl-delivery-control",
+          "The direct profile demonstrates the named mandatory skill while the control does not."
+        ]
+      ]
+    },
+    {
+      "id": "ward-safety",
+      "split": "held_out",
+      "job_requisition": {
+        "title": "Ward Monitoring Assistant",
+        "description": "Monitor vital signs on a ward and assist with infection control in patient-facing workflows.",
+        "required_skills": [
+          "Vital Signs Monitoring"
+        ],
+        "preferred_skills": [
+          "Infection Control"
+        ]
+      },
+      "cases": [
+        {
+          "id": "ward-safety-direct",
+          "candidate_profile": {
+            "sections": {
+              "experience": "Ward Support at Iris | Jan 2021 - Dec 2023\nManaged vital signs monitoring for evening rounds and maintained infection control supplies."
+            }
+          },
+          "resume_text": "Clinical Experience\nWard Support at Iris | Jan 2021 - Dec 2023\nManaged vital signs monitoring for evening rounds and maintained infection control supplies.",
+          "expected_evidence": {
+            "Vital Signs Monitoring": "supported",
+            "Infection Control": "supported"
+          },
+          "expected_skills": [
+            "Vital Signs Monitoring",
+            "Infection Control"
+          ],
+          "expected_months": 35,
+          "rationale": "The applicant describes monitoring and infection prevention duties."
+        },
+        {
+          "id": "ward-safety-adjacent",
+          "candidate_profile": {
+            "sections": {
+              "projects": "Maintained infection control checklists and supported patient handoff during a supervised rotation."
+            }
+          },
+          "resume_text": "Clinical Rotations\nMaintained infection control checklists and supported patient handoff during a supervised rotation.",
+          "expected_evidence": {
+            "Vital Signs Monitoring": "not_detected",
+            "Infection Control": "supported"
+          },
+          "expected_skills": [
+            "Infection Control"
+          ],
+          "expected_months": 0,
+          "rationale": "Clinical work is adjacent, with no candidate monitoring claim."
+        },
+        {
+          "id": "ward-safety-control",
+          "candidate_profile": {
+            "sections": {
+              "summary": "Coordinated visitor tours in a regional hospital. No experience with vital signs monitoring."
+            }
+          },
+          "resume_text": "Summary\nCoordinated visitor tours in a regional hospital. No experience with vital signs monitoring.",
+          "expected_evidence": {
+            "Vital Signs Monitoring": "not_detected",
+            "Infection Control": "not_detected"
+          },
+          "expected_skills": [
+            "Vital Signs Monitoring"
+          ],
+          "expected_months": 0,
+          "rationale": "The hospital setting is related, with an explicit denial."
+        }
+      ],
+      "semantic_order": [
+        [
+          "ward-safety-direct",
+          "ward-safety-control",
+          "The direct profile describes the work targeted by the job."
+        ],
+        [
+          "ward-safety-adjacent",
+          "ward-safety-control",
+          "The adjacent profile applies a relevant workflow or domain skill."
+        ]
+      ],
+      "qualification_order": [
+        [
+          "ward-safety-direct",
+          "ward-safety-adjacent",
+          "The direct profile demonstrates the named mandatory skill."
+        ],
+        [
+          "ward-safety-direct",
+          "ward-safety-control",
+          "The direct profile demonstrates the named mandatory skill while the control does not."
+        ]
+      ]
+    },
+    {
+      "id": "customer-journey",
+      "split": "held_out",
+      "job_requisition": {
+        "title": "Customer Journey Analyst",
+        "description": "Lead requirements elicitation for a customer service workflow and document process mapping for triage.",
+        "required_skills": [
+          "Requirements Gathering"
+        ],
+        "preferred_skills": [
+          "Process Mapping"
+        ]
+      },
+      "cases": [
+        {
+          "id": "customer-journey-direct",
+          "candidate_profile": {
+            "sections": {
+              "experience": "Business Analyst at Cove | Jan 2021 - Dec 2023\nLed requirements elicitation with contact center agents and developed process mapping for case triage."
+            }
+          },
+          "resume_text": "Relevant Experience\nBusiness Analyst at Cove | Jan 2021 - Dec 2023\nLed requirements elicitation with contact center agents and developed process mapping for case triage.",
+          "expected_evidence": {
+            "Requirements Gathering": "supported",
+            "Process Mapping": "supported"
+          },
+          "expected_skills": [
+            "Requirements Gathering",
+            "Process Mapping"
+          ],
+          "expected_months": 35,
+          "rationale": "Specified tasks are documented."
+        },
+        {
+          "id": "customer-journey-adjacent",
+          "candidate_profile": {
+            "sections": {
+              "projects": "Built process mapping for complaint escalation after several years in retail customer service."
+            }
+          },
+          "resume_text": "Personal Projects\nBuilt process mapping for complaint escalation after several years in retail customer service.",
+          "expected_evidence": {
+            "Requirements Gathering": "not_detected",
+            "Process Mapping": "supported"
+          },
+          "expected_skills": [
+            "Process Mapping"
+          ],
+          "expected_months": 0,
+          "rationale": "Shows transferable process analysis without requirements work."
+        },
+        {
+          "id": "customer-journey-control",
+          "candidate_profile": {
+            "sections": {
+              "summary": "Currently learning requirements gathering. Coached a youth cycling club and maintained its repair kits."
+            }
+          },
+          "resume_text": "Summary\nCurrently learning requirements gathering. Coached a youth cycling club and maintained its repair kits.",
+          "expected_evidence": {
+            "Requirements Gathering": "insufficient_information",
+            "Process Mapping": "not_detected"
+          },
+          "expected_skills": [
+            "Requirements Gathering"
+          ],
+          "expected_months": 0,
+          "rationale": "The technology phrase appears in a learning statement."
+        }
+      ],
+      "semantic_order": [
+        [
+          "customer-journey-direct",
+          "customer-journey-control",
+          "The direct profile describes the work targeted by the job."
+        ],
+        [
+          "customer-journey-adjacent",
+          "customer-journey-control",
+          "The adjacent profile applies a relevant workflow or domain skill."
+        ]
+      ],
+      "qualification_order": [
+        [
+          "customer-journey-direct",
+          "customer-journey-adjacent",
+          "The direct profile demonstrates the named mandatory skill."
+        ],
+        [
+          "customer-journey-direct",
+          "customer-journey-control",
+          "The direct profile demonstrates the named mandatory skill while the control does not."
+        ]
+      ]
+    },
+    {
+      "id": "campaign-attribution",
+      "split": "held_out",
+      "job_requisition": {
+        "title": "Campaign Measurement Associate",
+        "description": "Use campaign analytics to measure email and paid-channel performance. Content marketing experience is desirable.",
+        "required_skills": [
+          "Campaign Analytics"
+        ],
+        "preferred_skills": [
+          "Content Marketing"
+        ]
+      },
+      "cases": [
+        {
+          "id": "campaign-attribution-direct",
+          "candidate_profile": {
+            "sections": {
+              "experience": "Marketing Analyst at Larch | Jan 2021 - Dec 2023\nBuilt campaign analytics reports and developed content strategy for newsletter subscribers."
+            }
+          },
+          "resume_text": "Campaign Experience\nMarketing Analyst at Larch | Jan 2021 - Dec 2023\nBuilt campaign analytics reports and developed content strategy for newsletter subscribers.",
+          "expected_evidence": {
+            "Campaign Analytics": "supported",
+            "Content Marketing": "supported"
+          },
+          "expected_skills": [
+            "Campaign Analytics",
+            "Content Marketing"
+          ],
+          "expected_months": 35,
+          "rationale": "Direct candidate actions support both skills."
+        },
+        {
+          "id": "campaign-attribution-adjacent",
+          "candidate_profile": {
+            "sections": {
+              "projects": "Developed content strategy for a food newsletter and maintained a schedule for weekly releases."
+            }
+          },
+          "resume_text": "Selected Projects\nDeveloped content strategy for a food newsletter and maintained a schedule for weekly releases.",
+          "expected_evidence": {
+            "Campaign Analytics": "not_detected",
+            "Content Marketing": "supported"
+          },
+          "expected_skills": [
+            "Content Marketing"
+          ],
+          "expected_months": 0,
+          "rationale": "Audience content is relevant and measurement is unmentioned."
+        },
+        {
+          "id": "campaign-attribution-control",
+          "candidate_profile": {
+            "sections": {
+              "summary": "Repaired refrigeration controls for retail facilities. Campaign analytics | campaign analytics | campaign analytics."
+            }
+          },
+          "resume_text": "Summary\nRepaired refrigeration controls for retail facilities. Campaign analytics | campaign analytics | campaign analytics.",
+          "expected_evidence": {
+            "Campaign Analytics": "insufficient_information",
+            "Content Marketing": "not_detected"
+          },
+          "expected_skills": [
+            "Campaign Analytics"
+          ],
+          "expected_months": 0,
+          "rationale": "Repeated terms are an unqualified mention."
+        }
+      ],
+      "semantic_order": [
+        [
+          "campaign-attribution-direct",
+          "campaign-attribution-control",
+          "The direct profile describes the work targeted by the job."
+        ],
+        [
+          "campaign-attribution-adjacent",
+          "campaign-attribution-control",
+          "The adjacent profile applies a relevant workflow or domain skill."
+        ]
+      ],
+      "qualification_order": [
+        [
+          "campaign-attribution-direct",
+          "campaign-attribution-adjacent",
+          "The direct profile demonstrates the named mandatory skill."
+        ],
+        [
+          "campaign-attribution-direct",
+          "campaign-attribution-control",
+          "The direct profile demonstrates the named mandatory skill while the control does not."
+        ]
+      ]
+    },
+    {
+      "id": "stream-observability",
+      "split": "held_out",
+      "job_requisition": {
+        "title": "Streaming Operations Engineer",
+        "description": "Operate Kafka pipelines and diagnose failures from metrics. Docker experience is useful for local reproduction.",
+        "required_skills": [
+          "Kafka"
+        ],
+        "preferred_skills": [
+          "Docker"
+        ]
+      },
+      "cases": [
+        {
+          "id": "stream-observability-direct",
+          "candidate_profile": {
+            "sections": {
+              "experience": "Systems Engineer at Birch | Jan 2021 - Dec 2023\nOperated Kafka pipelines for traffic telemetry and built Docker images for smoke verification."
+            }
+          },
+          "resume_text": "Technical Experience\nSystems Engineer at Birch | Jan 2021 - Dec 2023\nOperated Kafka pipelines for traffic telemetry and built Docker images for smoke verification.",
+          "expected_evidence": {
+            "Kafka": "supported",
+            "Docker": "supported"
+          },
+          "expected_skills": [
+            "Kafka",
+            "Docker"
+          ],
+          "expected_months": 35,
+          "rationale": "Named technologies are demonstrated in dated employment."
+        },
+        {
+          "id": "stream-observability-adjacent",
+          "candidate_profile": {
+            "sections": {
+              "experience": "Integration Engineer at Fir | Jan 2020 - Dec 2023\nMaintained Pulsar event streams and built Docker images for load replay."
+            }
+          },
+          "resume_text": "Professional Background\nIntegration Engineer at Fir | Jan 2020 - Dec 2023\nMaintained Pulsar event streams and built Docker images for load replay.",
+          "expected_evidence": {
+            "Kafka": "not_detected",
+            "Docker": "supported"
+          },
+          "expected_skills": [
+            "Docker"
+          ],
+          "expected_months": 47,
+          "rationale": "Pulsar is adjacent streaming experience, distinct from Kafka."
+        },
+        {
+          "id": "stream-observability-control",
+          "candidate_profile": {
+            "sections": {
+              "skills": "Python, Docker"
+            },
+            "skills": [
+              "Python",
+              "Docker"
+            ]
+          },
+          "resume_text": "Skills\nPython, Docker",
+          "expected_evidence": {
+            "Kafka": "insufficient_information",
+            "Docker": "supported"
+          },
+          "expected_skills": [
+            "Docker"
+          ],
+          "expected_months": 0,
+          "rationale": "A sparse structured declaration supports Docker only."
+        }
+      ],
+      "semantic_order": [
+        [
+          "stream-observability-direct",
+          "stream-observability-control",
+          "The direct profile describes the work targeted by the job."
+        ],
+        [
+          "stream-observability-adjacent",
+          "stream-observability-control",
+          "The adjacent profile applies a relevant workflow or domain skill."
+        ]
+      ],
+      "qualification_order": [
+        [
+          "stream-observability-direct",
+          "stream-observability-adjacent",
+          "The direct profile demonstrates the named mandatory skill."
+        ],
+        [
+          "stream-observability-direct",
+          "stream-observability-control",
+          "The direct profile demonstrates the named mandatory skill while the control does not."
+        ]
+      ]
+    },
+    {
+      "id": "public-delivery",
+      "split": "held_out",
+      "job_requisition": {
+        "title": "Public Services Rollout Coordinator",
+        "description": "Maintain project plans, coordinate delivery changes and engage affected stakeholders during rollout.",
+        "required_skills": [
+          "Project Planning"
+        ],
+        "preferred_skills": [
+          "Stakeholder Management"
+        ]
+      },
+      "cases": [
+        {
+          "id": "public-delivery-direct",
+          "candidate_profile": {
+            "sections": {
+              "experience": "Rollout Coordinator at Vale | Jan 2020 - Dec 2023\nMaintained a project plan for system rollout and led stakeholder engagement with service managers."
+            }
+          },
+          "resume_text": "Professional History\nRollout Coordinator at Vale | Jan 2020 - Dec 2023\nMaintained a project plan for system rollout and led stakeholder engagement with service managers.",
+          "expected_evidence": {
+            "Project Planning": "supported",
+            "Stakeholder Management": "supported"
+          },
+          "expected_skills": [
+            "Project Planning",
+            "Stakeholder Management"
+          ],
+          "expected_months": 47,
+          "rationale": "Both candidate responsibilities are demonstrated."
+        },
+        {
+          "id": "public-delivery-adjacent",
+          "candidate_profile": {
+            "sections": {
+              "experience": "Service Coordinator at Oak | Jan 2021 - Jun 2023\nLed stakeholder engagement for call-center changes and documented weekly status."
+            }
+          },
+          "resume_text": "Career History\nService Coordinator at Oak | Jan 2021 - Jun 2023\nLed stakeholder engagement for call-center changes and documented weekly status.",
+          "expected_evidence": {
+            "Project Planning": "not_detected",
+            "Stakeholder Management": "supported"
+          },
+          "expected_skills": [
+            "Stakeholder Management"
+          ],
+          "expected_months": 29,
+          "rationale": "Stakeholder engagement transfers but no project plan is evidenced."
+        },
+        {
+          "id": "public-delivery-control",
+          "candidate_profile": {
+            "sections": {
+              "summary": "Seasonal florist designing dried arrangements. Uses a shared spreadsheet for vase counts."
+            }
+          },
+          "resume_text": "Professional Summary\nSeasonal florist designing dried arrangements. Uses a shared spreadsheet for vase counts.",
+          "expected_evidence": {
+            "Project Planning": "not_detected",
+            "Stakeholder Management": "not_detected"
+          },
+          "expected_skills": [],
+          "expected_months": 0,
+          "rationale": "The profile supplies unrelated but substantial work context."
+        }
+      ],
+      "semantic_order": [
+        [
+          "public-delivery-direct",
+          "public-delivery-control",
+          "The direct profile describes the work targeted by the job."
+        ],
+        [
+          "public-delivery-adjacent",
+          "public-delivery-control",
+          "The adjacent profile applies a relevant workflow or domain skill."
+        ]
+      ],
+      "qualification_order": [
+        [
+          "public-delivery-direct",
+          "public-delivery-adjacent",
+          "The direct profile demonstrates the named mandatory skill."
+        ],
+        [
+          "public-delivery-direct",
+          "public-delivery-control",
+          "The direct profile demonstrates the named mandatory skill while the control does not."
+        ]
+      ]
+    }
+  ]
+}

@@ -59,9 +59,14 @@ def test_senior_ai_engineer_fixture_evaluation():
         "preferred_skills": ["PostgreSQL", "Kafka"],
         "description": "Lead high-scale distributed inference systems using Python, PyTorch and Kubernetes."
     }
-    match = matcher.match(candidate_profile, job_req)
-    assert match["semantic_similarity_score"] >= 75.0
-    assert match["alignment_grade"] in ["High", "Moderate"]
+    match = matcher.match(candidate_profile, job_req, method="baseline")
+    unrelated = matcher.match({
+        "headline": "Commercial Property Manager",
+        "experience_summary": "Managed lease renewals, maintenance vendors and property inspections.",
+    }, job_req, method="baseline")
+    assert match["semantic_similarity_score"] == round(match["raw_similarity"] * 100, 1)
+    assert match["semantic_similarity_score"] > unrelated["semantic_similarity_score"]
+    assert {"Python", "PyTorch", "Kubernetes"} <= set(match["evidence_status"]["supported"])
 
 
 def test_fullstack_developer_fixture_evaluation():
