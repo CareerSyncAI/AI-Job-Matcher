@@ -106,7 +106,10 @@ export default function DashboardPage() {
           if (Array.isArray(jobsRes.data)) {
             setRecruiterJobs(jobsRes.data);
             if (jobsRes.data.length > 0) {
-              const topJob = jobsRes.data[0];
+              const sortedJobs = [...jobsRes.data].sort(
+                (a, b) => (b.applicant_count || 0) - (a.applicant_count || 0)
+              );
+              const topJob = sortedJobs[0];
               try {
                 const candRes = await api.get(`/jobs/${topJob.id}/candidates`, { signal });
                 if (!signal.aborted && Array.isArray(candRes.data)) {
@@ -630,7 +633,7 @@ export default function DashboardPage() {
                           <span className={`px-2 py-0.5 text-[10px] font-bold rounded-full font-mono border ${
                             isDark ? "text-emerald-400 bg-emerald-500/10 border-emerald-500/20" : "text-emerald-800 bg-emerald-50 border-emerald-200"
                           }`}>
-                            {cand.matchScore}% Match
+                            {Math.round(cand.matchScore)}% Match
                           </span>
                         </div>
                         <p className={`text-xs mt-0.5 ${isDark ? "text-slate-400" : "text-slate-600"}`}>
