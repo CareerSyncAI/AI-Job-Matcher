@@ -10,6 +10,7 @@ import React, {
 } from "react";
 import axios from "axios";
 import api, { API_BASE_URL, setAccessToken } from "@/lib/api";
+import { setActiveResumeId } from "@/lib/activeResume";
 
 export type UserRole = "candidate" | "recruiter" | "admin";
 
@@ -168,6 +169,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
       console.warn("Logout error:", err);
     } finally {
       setAccessToken(null);
+      setActiveResumeId(null);
       setUser(null);
     }
   }, []);

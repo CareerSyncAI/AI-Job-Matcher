@@ -5,6 +5,7 @@ import Link from "next/link";
 import api, { getApiErrorMessage } from "@/lib/api";
 import { useTheme } from "@/lib/theme";
 import { useAuth } from "@/lib/auth";
+import { resolveActiveResume, setActiveResumeId } from "@/lib/activeResume";
 import { ProtectedRoute } from "@/components/ProtectedRoute";
 import { AnalysisPipeline } from "@/components/AnalysisPipeline";
 import { ResumeStudioResults } from "@/components/ResumeStudioResults";
@@ -134,6 +135,7 @@ export default function ResumePage() {
 
   const handleSelectResume = useCallback(async (record: ResumeRecordSummary) => {
     setStatusMsg(null);
+    setActiveResumeId(record.id);
     await controllerRef.current?.applyResumeRecord(record);
   }, []);
 
@@ -147,10 +149,10 @@ export default function ResumePage() {
       setResumesList(list);
 
       if (list.length > 0) {
-        // Prefer completed resume, or latest uploaded
-        const preferred = list.find((r) => r.processing_status === "completed") || list[0];
+        const preferred = resolveActiveResume(list);
         await controllerRef.current?.applyResumeRecord(preferred);
       } else if (Array.isArray(res.data)) {
+        resolveActiveResume([]);
         await controllerRef.current?.applyResumeRecord(null);
       } else {
         await controllerRef.current?.applyResumeRecord(null);
@@ -321,6 +323,9 @@ export default function ResumePage() {
       const uploadedRecord = (res.data || null) as ResumeRecordSummary | null;
       if (uploadedRecord) {
         setResumesList((prev) => [uploadedRecord, ...prev.filter((r) => r.id !== uploadedRecord.id)]);
+        if (uploadedRecord.id) {
+          setActiveResumeId(uploadedRecord.id);
+        }
       }
       await controllerRef.current?.applyResumeRecord(uploadedRecord);
 

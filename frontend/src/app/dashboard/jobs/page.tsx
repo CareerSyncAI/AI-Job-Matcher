@@ -4,6 +4,7 @@ import React, { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
 import api, { getApiErrorMessage } from "@/lib/api";
 import { useTheme } from "@/lib/theme";
+import { resolveActiveResume, onActiveResumeChange } from "@/lib/activeResume";
 import {
   IconSearch,
   IconTarget,
@@ -80,6 +81,7 @@ export default function JobsPage() {
   const [recommendedError, setRecommendedError] = useState<string | null>(null);
 
   const [appliedJobs, setAppliedJobs] = useState<Record<string, boolean>>({});
+  const [resumesList, setResumesList] = useState<ResumeRecord[]>([]);
   const [activeResume, setActiveResume] = useState<ResumeRecord | null>(null);
   const [hasCheckedResume, setHasCheckedResume] = useState(false);
   const [statusMessage, setStatusMessage] = useState<{
@@ -125,10 +127,11 @@ export default function JobsPage() {
 
         if (resumesRes.status === "fulfilled" && Array.isArray(resumesRes.value.data) && resumesRes.value.data.length > 0) {
           const resumeList = resumesRes.value.data as ResumeRecord[];
-          const latest = resumeList.find((r) => r.processing_status === "completed") || resumeList[0];
-          setActiveResume(latest);
+          setResumesList(resumeList);
+          setActiveResume(resolveActiveResume(resumeList));
         } else {
-          setActiveResume(null);
+          setResumesList([]);
+          setActiveResume(resolveActiveResume([]));
         }
         setHasCheckedResume(true);
       } catch (err) {
@@ -144,6 +147,14 @@ export default function JobsPage() {
       controller.abort();
     };
   }, []);
+
+  // Sync active resume selection across tabs/components
+  useEffect(() => {
+    if (resumesList.length === 0) return;
+    return onActiveResumeChange(() => {
+      setActiveResume(resolveActiveResume(resumesList));
+    });
+  }, [resumesList]);
 
   // Fetch server-side open jobs whenever page, debounced search, or arrangement filter changes
   useEffect(() => {
@@ -260,6 +271,9 @@ export default function JobsPage() {
   // Fetch candidate recommendations when recommended tab is active
   useEffect(() => {
     if (activeTab !== "recommended") return;
+    if (hasCheckedResume && (!activeResume || activeResume.processing_status !== "completed")) {
+      return;
+    }
     let isMounted = true;
     const controller = new AbortController();
 
@@ -268,7 +282,7 @@ export default function JobsPage() {
       setRecommendedError(null);
       try {
         const res = await api.get("/jobs/recommendations", {
-          params: { limit: 20 },
+          params: activeResume?.id ? { limit: 20, resume_id: activeResume.id } : { limit: 20 },
           signal: controller.signal,
         });
 
@@ -303,14 +317,19 @@ export default function JobsPage() {
       isMounted = false;
       controller.abort();
     };
-  }, [activeTab, activeResume]);
+  }, [activeTab, activeResume, hasCheckedResume]);
 
   const handleRetryRecommendations = async () => {
+    if (hasCheckedResume && (!activeResume || activeResume.processing_status !== "completed")) {
+      setRecommendedJobs([]);
+      setRecommendedError(null);
+      return;
+    }
     setRecommendedLoading(true);
     setRecommendedError(null);
     try {
       const res = await api.get("/jobs/recommendations", {
-        params: { limit: 20 },
+        params: activeResume?.id ? { limit: 20, resume_id: activeResume.id } : { limit: 20 },
       });
       if (Array.isArray(res.data)) {
         setRecommendedJobs(res.data);
