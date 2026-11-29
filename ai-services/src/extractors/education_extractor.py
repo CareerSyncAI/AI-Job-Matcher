@@ -36,10 +36,11 @@ _SPECIALIZED_DEGREES = {
 _INSTITUTION = re.compile(r"\b(?:university|college|institute|polytechnic|academy|school of)\b", re.IGNORECASE)
 _PENDING = re.compile(
     r"\b(?:in progress|pursuing|expected|anticipated|candidate for|studying (?:for|toward)|"
-    r"planned|intend(?:s)? to|preparing for|target(?:ing)?|scheduled)\b",
+    r"planned|intend(?:s)? to|preparing for|target(?:ing)?|scheduled|ongoing|"
+    r"currently studying|working toward(?:s)?)\b",
     re.IGNORECASE,
 )
-_INCOMPLETE = re.compile(r"\b(?:incomplete|not (?:completed|awarded|earned)|withdrew|no degree)\b", re.IGNORECASE)
+_INCOMPLETE = re.compile(r"\b(?:incomplete|not (?:completed|awarded|earned|certified|issued)|withdrew|no degree)\b", re.IGNORECASE)
 _ENROLLMENT = re.compile(r"\b(?:enrolled|admitted|matriculated)\b", re.IGNORECASE)
 _AWARDED = re.compile(r"\b(?:earned|graduated|awarded|conferred|completed)\b", re.IGNORECASE)
 _QUOTED_DEGREE = re.compile(r"^(?:the |my )?(?:vendor|client|colleague|team)\b|^(?:no|without)\s+", re.IGNORECASE)
@@ -56,7 +57,12 @@ _CERTIFICATION = re.compile(r"\bcertif(?:ied|ication)\b", re.IGNORECASE)
 _TRAINING = re.compile(r"\b(?:course|training|workshop|bootcamp|prep|certificate of completion)\b", re.IGNORECASE)
 _ISSUER = re.compile(r"\bissued by\s+([^|;,]+)", re.IGNORECASE)
 _ACTIVE = re.compile(r"^(?:active|current|valid)\s+|\((?:active|current|valid)\)|[|;]\s*(?:active|current|valid)\s*$", re.IGNORECASE)
-_EXPIRES = re.compile(rf"\b(?:expires?|expiry|valid until)\s*:?\s*(?:(\d{{1,2}})/)?({_YEAR})\b", re.IGNORECASE)
+_EXPIRY_LABEL = re.compile(r"\b(?:expires?|expiry|valid until)\b", re.IGNORECASE)
+_EXPIRES = re.compile(
+    rf"\b(?:expires?|expiry|valid until)\s*:?\s*(?:(?P<slash_month>\d{{1,2}})/)?"
+    rf"(?P<year>{_YEAR})(?:-(?P<iso_month>\d{{2}})(?:-(?P<day>\d{{2}}))?)?(?![\w/-])",
+    re.IGNORECASE,
+)
 _DEGREE_CONTINUATION = re.compile(rf"(?:{_YEAR}(?:\s*[-–—]\s*(?:{_YEAR}|present))?|(?:expected|anticipated|in progress)\b.*)", re.IGNORECASE)
 
 
@@ -91,6 +97,28 @@ def certification_key(label: str) -> str | None:
     return None
 
 
+def is_known_certification(key: str) -> bool:
+    return key in _CREDENTIAL_ALIASES.values()
+
+
+def _expiry_status(expires: re.Match[str], today: date) -> str:
+    raw_month = expires["iso_month"] or expires["slash_month"]
+    year = int(expires["year"])
+    if expires["iso_month"] and expires["slash_month"]:
+        return "validity_uncertain"
+    if raw_month is None:
+        return "expired" if year < today.year else "current" if year > today.year else "validity_uncertain"
+    try:
+        expiry = date(year, int(raw_month), int(expires["day"] or 1))
+    except ValueError:
+        return "validity_uncertain"
+    if expires["day"]:
+        return "expired" if expiry < today else "current"
+    month = (expiry.year, expiry.month)
+    current = (today.year, today.month)
+    return "expired" if month < current else "current" if month > current else "validity_uncertain"
+
+
 class EducationExtractor:
     """Extract claimed qualifications with source text and completion or validity signals."""
 
@@ -98,8 +126,17 @@ class EducationExtractor:
         public_fields = ("institution", "degree_level", "degree_name", "field_of_study", "graduation_year")
         return [
             {key: entry[key] for key in public_fields}
-            for entry in self.degrees(education_text) if entry["status"] == "reported"
+            for entry in self.reported_degrees(self.degrees(education_text))
         ]
+
+    @staticmethod
+    def reported_degrees(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        # The ingestion worker consumes the first entry as its highest degree.
+        order = {"Doctorate": 0, "Master": 1, "Bachelor": 2, "Associate": 3, "Diploma": 4}
+        return sorted(
+            (row for row in rows if row["status"] == "reported"),
+            key=lambda row: order[row["degree_level"]],
+        )
 
     def degrees(self, education_text: str) -> list[dict[str, Any]]:
         rows = []
@@ -167,15 +204,9 @@ class EducationExtractor:
                 elif re.search(r"\b(?:expired|lapsed|inactive)\b", text, re.IGNORECASE):
                     status = "expired"
                 elif expires:
-                    month, year = int(expires[1] or 0), int(expires[2])
-                    if month > 12:
-                        status = "validity_uncertain"
-                    elif year < today.year or (month and (year, month) < (today.year, today.month)):
-                        status = "expired"
-                    elif (year, month) > (today.year, today.month):
-                        status = "current"
-                    else:
-                        status = "validity_uncertain"
+                    status = _expiry_status(expires, today)
+                elif _EXPIRY_LABEL.search(text):
+                    status = "validity_uncertain"
                 elif _ACTIVE.search(text):
                     status = "current"
             rows.append({

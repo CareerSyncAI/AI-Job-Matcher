@@ -1,9 +1,10 @@
 """AI26–AI30 regressions on source precision, qualification evidence, and feedback."""
 
-from datetime import datetime
+from datetime import date, datetime
 
 import pytest
 
+from src.extractors import education_extractor
 from src.extractors.education_extractor import EducationExtractor
 from src.extractors.experience_extractor import ExperienceExtractor
 from src.similarity.evidence import evaluate_skill_evidence
@@ -59,6 +60,7 @@ def test_degree_award_year_and_specialization_are_scoped_to_the_record():
     ("Python OR Java", "supported", "compound_or"),
     ("Python AND Java", "not_detected", "compound_and"),
     ("Python AND Java OR Docker", "insufficient_information", "ambiguous_requirement"),
+    ("Python AND WidgetOps", "insufficient_information", "ambiguous_requirement"),
     ("Bachelor's degree in Computer Science or equivalent experience", "insufficient_information", "ambiguous_requirement"),
     ("Bachelor's degree in Computer Science", "supported", "reported_degree"),
     ("Master's degree in Accounting", "insufficient_information", "degree_unverified"),
@@ -69,7 +71,7 @@ def test_degree_award_year_and_specialization_are_scoped_to_the_record():
 ])
 def test_requirement_evidence_respects_explicit_conditions(requirement, status, reason):
     profile = {"sections": {
-        "experience": "No experience with Java.\nUsed Python for data pipelines. Operated AWS ECS.",
+        "experience": "No experience with Java.\nUsed Python for data pipelines. Operated AWS ECS. Used Python and WidgetOps to run forecasts.",
         "education": "BSc in CS | State University | 2018\nPursuing MSc in Accounting | Lakes University",
         "certifications": "PMP | issued by PMI | expired 2022\nCCNA | issued by Cisco\nPMP (prep course)",
     }}
@@ -158,3 +160,57 @@ def test_matching_endpoint_carries_component_evidence_in_the_existing_breakdown(
     [row] = response.json()["evidence_breakdown"]
     assert row["status"] == "supported"
     assert row["components"][0]["requirement"] == "Python"
+
+
+def test_worker_payload_returns_highest_reported_degree_first(client):
+    response = client.post("/api/v1/ai/extract-entities", json={
+        "text": "BA in Accounting\nMSc in Finance\nDoctorate (ongoing)",
+        "sections": {"education": "BA in Accounting\nMSc in Finance\nDoctorate (ongoing)"},
+    })
+    assert response.status_code == 200
+    data = response.json()
+    assert [row["degree_level"] for row in data["entities"]["education"]] == ["Master", "Bachelor"]
+    assert [row["status"] for row in data["extraction_metadata"]["qualifications"]["degrees"]] == [
+        "reported", "reported", "in_progress",
+    ]
+
+
+@pytest.mark.parametrize(("label", "kind", "status"), [
+    ("Active PMP | expires 2026-09-14", "expired", "insufficient_information"),
+    ("PMP | expires 2026-09-15", "current", "supported"),
+    ("Active PMP | expires 2027-00", "validity_uncertain", "insufficient_information"),
+    ("Active PMP | expires next year", "validity_uncertain", "insufficient_information"),
+    ("PMP | not certified", "in_progress", "insufficient_information"),
+])
+def test_certification_expiry_and_completion_uncertainty(monkeypatch, label, kind, status):
+    class FixedDate(date):
+        @classmethod
+        def today(cls):
+            return cls(2026, 9, 15)
+
+    monkeypatch.setattr(education_extractor, "date", FixedDate)
+    [row] = evaluate_skill_evidence(
+        {"sections": {"certifications": label}}, {"required_skills": ["Active PMP"]},
+    )["evidence_breakdown"]
+    assert (row["credential_status"], row["status"]) == (kind, status)
+
+
+def test_unfamiliar_credential_claim_requires_confirmation():
+    [row] = evaluate_skill_evidence(
+        {"sections": {"certifications": "Certified Widget Specialist | issued by Widget Guild"}},
+        {"required_skills": ["Certified Widget Specialist"]},
+    )["evidence_breakdown"]
+    assert (row["status"], row["verification_type"]) == ("insufficient_information", "certification_unverified")
+    assert row["evidence_quote"] == "Certified Widget Specialist | issued by Widget Guild"
+
+
+def test_dated_skill_use_requires_local_disambiguation():
+    def result(experience):
+        [row] = evaluate_skill_evidence(
+            {"sections": {"experience": experience}}, {"required_skills": ["R (3 years)"]},
+        )["evidence_breakdown"]
+        return row
+
+    assert result("Used R from Jan 2020 to Jan 2024.")["status"] == "insufficient_information"
+    qualified = result("Used R programming from Jan 2020 to Jan 2024.")
+    assert (qualified["status"], qualified["documented_months"]) == ("supported", 48)

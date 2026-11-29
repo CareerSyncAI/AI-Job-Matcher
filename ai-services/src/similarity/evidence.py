@@ -149,7 +149,9 @@ def evaluate_skill_evidence(
     sections = candidate_profile.get("sections")
     evaluator = RequirementEvaluator(
         sections if isinstance(sections, dict) else {},
-        lambda skill: _classify_skill_evidence(skill, skills, sentences),
+        lambda skill, source: _classify_skill_evidence(
+            skill, skills if source is None else [], sentences if source is None else [source]
+        ),
         has_resume_text=has_substantive_text,
     )
     evidence_status: dict[str, list[str]] = {

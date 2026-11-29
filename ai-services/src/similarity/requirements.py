@@ -12,6 +12,7 @@ from src.extractors.education_extractor import (
     EducationExtractor,
     certification_key,
     degree_requirement,
+    is_known_certification,
 )
 from src.extractors.experience_extractor import DATE_RANGE_PATTERN, merged_months, parse_date_range
 from src.normalizers.taxonomy import ALIAS_LOOKUP, REQUIREMENT_TOOL_ALIASES
@@ -45,7 +46,7 @@ class RequirementEvaluator:
     """Use only the resume sections relevant to qualification-specific evidence."""
 
     def __init__(
-        self, sections: dict[str, str], classify: Callable[[str], tuple[str, str | None, str, str]],
+        self, sections: dict[str, str], classify: Callable[[str, str | None], tuple[str, str | None, str, str]],
         *, has_resume_text: bool,
     ) -> None:
         self.sections = sections
@@ -71,7 +72,7 @@ class RequirementEvaluator:
             if len(operators) == 1:
                 return self._compound(parts[::2], operators.pop())
             return self._ambiguous()
-        if " or " in label.casefold():
+        if " or " in label.casefold() or re.search(r"\sAND\s", label):
             return self._ambiguous()
         if _QUANTIFIED.search(label) and not self._duration(label):
             return QualificationEvidence(
@@ -118,7 +119,7 @@ class RequirementEvaluator:
             key, active_required = self._certification_spec(label)
             if key:
                 return self._certification(key, active_required=active_required)
-        status, quote, kind, note = self.classify(label)
+        status, quote, kind, note = self.classify(label, None)
         if kind == "unmentioned" and not self.has_resume_text:
             return QualificationEvidence(
                 "insufficient_information", None, "insufficient_material",
@@ -151,7 +152,7 @@ class RequirementEvaluator:
         return QualificationEvidence(status, selected, f"compound_{operator}", note, {"components": components})
 
     def _dated_skill(self, skill: str, minimum: int) -> QualificationEvidence:
-        status, quote, kind, _ = self.classify(skill)
+        status, quote, kind, _ = self.classify(skill, None)
         details: dict[str, Any] = {"minimum_months": minimum}
         if kind == "explicit_negation" or kind.startswith("conflicting"):
             return QualificationEvidence(status, quote, kind, "The resume contains a denial or conflicting statements about this skill.", details)
@@ -169,7 +170,7 @@ class RequirementEvaluator:
                 continue
             dates = DATE_RANGE_PATTERN.fullmatch(text, use.end())
             bounds = parse_date_range(dates, self.as_of) if dates else None
-            if bounds and bounds[0] <= bounds[1]:
+            if bounds and bounds[0] <= bounds[1] and self.classify(skill, text)[2] == "demonstrated_context":
                 intervals.append(bounds[:2])
                 sources.append(line.strip())
         months = merged_months(intervals)
@@ -208,6 +209,12 @@ class RequirementEvaluator:
         rows = self.education.certifications(self.sections.get("certifications", ""))
         matches = [row for row in rows if row["key"] == key]
         accepted = {"current"} if active_required else {"reported", "current"}
+        if not is_known_certification(key):
+            quote = matches[0]["source_text"] if matches else None
+            return QualificationEvidence(
+                "insufficient_information", quote, "certification_unverified",
+                "Confirm the credential name, issuer and equivalence to the requirement.",
+            )
         if match := next((row for row in matches if row["status"] in accepted), None):
             return QualificationEvidence(
                 "supported", match["source_text"], "reported_certification",

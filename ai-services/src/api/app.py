@@ -276,7 +276,7 @@ async def extract_entities(payload: ExtractEntitiesRequest):
             experience=[ExperienceEntity.model_validate(e) for e in exp_data["entries"]],
             total_experience_months=exp_data["total_experience_months"],
             total_experience_years=exp_data["total_experience_years"],
-            education=[EducationEntity.model_validate(e) for e in degrees if e["status"] == "reported"],
+            education=[EducationEntity.model_validate(e) for e in education_extractor.reported_degrees(degrees)],
         ),
         extraction_metadata={
             "total_skills_detected": len(skills_data),
