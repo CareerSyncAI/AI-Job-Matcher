@@ -390,11 +390,15 @@ function RecruiterCandidatesContent() {
                 isDark ? "bg-slate-950 border-slate-800 text-slate-100" : "bg-slate-50 border-slate-200 text-slate-900"
               }`}
             >
-              {jobs.map((job) => (
-                <option key={job.id} value={job.id}>
-                  {job.title} ({job.applicant_count ?? 0} applicants) [{job.status.charAt(0).toUpperCase() + job.status.slice(1)}]
-                </option>
-              ))}
+              {jobs.map((job) => {
+                const count = job.applicant_count ?? 0;
+                const countLabel = count === 1 ? "1 applicant" : `${count} applicants`;
+                return (
+                  <option key={job.id} value={job.id}>
+                    {job.title} ({countLabel}) [{job.status.charAt(0).toUpperCase() + job.status.slice(1)}]
+                  </option>
+                );
+              })}
             </select>
           )}
 

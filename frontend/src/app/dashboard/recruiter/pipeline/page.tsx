@@ -256,22 +256,26 @@ function RecruiterPipelineContent() {
                 isDark ? "bg-slate-950 border-slate-800" : "bg-slate-50 border-slate-200"
               }`}
             >
-              <IconBriefcase size={16} className="text-emerald-500" />
+              <IconBriefcase size={16} className="text-emerald-500 shrink-0" />
               <select
                 value={selectedJobId}
                 onChange={(e) => {
                   setSelectedJobId(e.target.value);
                   setCandidates([]);
                 }}
-                className={`text-xs font-semibold rounded-xl bg-transparent border-none focus:outline-none cursor-pointer py-1 ${
+                className={`text-xs font-semibold rounded-xl bg-transparent border-none focus:outline-none cursor-pointer py-1 max-w-xs sm:max-w-md truncate ${
                   isDark ? "text-slate-200" : "text-slate-800"
                 }`}
               >
-                {jobs.map((j) => (
-                  <option key={j.id} value={j.id} className={isDark ? "bg-slate-900 text-slate-200" : "bg-white text-slate-800"}>
-                    {j.title} ({j.applicant_count ?? 0} applicants)
-                  </option>
-                ))}
+                {jobs.map((j) => {
+                  const count = j.applicant_count ?? 0;
+                  const countLabel = count === 1 ? "1 applicant" : `${count} applicants`;
+                  return (
+                    <option key={j.id} value={j.id} className={isDark ? "bg-slate-900 text-slate-200" : "bg-white text-slate-800"}>
+                      {j.title} ({countLabel})
+                    </option>
+                  );
+                })}
               </select>
             </div>
           </div>
@@ -333,7 +337,7 @@ function RecruiterPipelineContent() {
               </button>
             </div>
           )}
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 2xl:grid-cols-7 gap-5 overflow-x-auto pb-4">
+          <div className="flex gap-4 overflow-x-auto pb-6 pt-1 items-start min-h-[580px]">
             {STAGES.map((col) => {
               const stageCandidates = candidates.filter((c) => {
                 const statusNormalized = (c.status || "new").toLowerCase();
@@ -343,15 +347,15 @@ function RecruiterPipelineContent() {
               return (
                 <div
                   key={col.key}
-                  className={`rounded-2xl border flex flex-col min-h-[500px] ${
+                  className={`w-[290px] shrink-0 rounded-2xl border flex flex-col min-h-[520px] transition-all shadow-xs ${
                     isDark ? "bg-slate-900/60 border-slate-800" : "bg-slate-50 border-slate-200"
                   }`}
                 >
                   {/* Column Header */}
-                  <div className={`p-4 border-b flex items-center justify-between ${isDark ? "border-slate-800" : "border-slate-200"}`}>
+                  <div className={`p-3.5 px-4 border-b flex items-center justify-between ${isDark ? "border-slate-800" : "border-slate-200"}`}>
                     <div className="flex items-center gap-2">
                       <span className={`w-2.5 h-2.5 rounded-full border-2 ${col.color.split(" ")[0]}`} />
-                      <h3 className={`text-xs font-bold ${isDark ? "text-slate-200" : "text-slate-900"}`}>{col.title}</h3>
+                      <h3 className={`text-xs font-bold tracking-wide uppercase ${isDark ? "text-slate-200" : "text-slate-900"}`}>{col.title}</h3>
                     </div>
                     <span className={`text-xs font-mono font-bold px-2 py-0.5 rounded-full ${isDark ? "bg-slate-800 text-slate-300" : "bg-slate-200 text-slate-800"}`}>
                       {stageCandidates.length}
@@ -360,93 +364,125 @@ function RecruiterPipelineContent() {
 
                   {/* Candidate Cards */}
                   <div className="p-3 space-y-3 flex-1 overflow-y-auto">
-                    {stageCandidates.map((cand) => {
-                      const currentStatus = cand.status as ApplicationStatus;
-                      const nextStatus = NEXT_APPLICATION_STATUS[currentStatus];
-                      const canAdvance = !!nextStatus && canTransitionStatus(cand.status, nextStatus);
-                      const canReject = canTransitionStatus(cand.status, "rejected");
+                    {stageCandidates.length === 0 ? (
+                      <div className={`h-32 flex flex-col items-center justify-center text-center p-4 rounded-xl border border-dashed text-xs my-auto ${
+                        isDark ? "border-slate-800/80 text-slate-500" : "border-slate-200 text-slate-400"
+                      }`}>
+                        <span>No candidates in stage</span>
+                      </div>
+                    ) : (
+                      stageCandidates.map((cand) => {
+                        const currentStatus = cand.status as ApplicationStatus;
+                        const nextStatus = NEXT_APPLICATION_STATUS[currentStatus];
+                        const canAdvance = !!nextStatus && canTransitionStatus(cand.status, nextStatus);
+                        const canReject = canTransitionStatus(cand.status, "rejected");
 
-                      return (
-                        <div
-                          key={cand.application_id}
-                          onClick={() => setSelectedCandidate(cand)}
-                          className={`p-4 rounded-xl border transition-all cursor-pointer space-y-3 ${
-                            isDark
-                              ? "bg-slate-900 border-slate-800 hover:border-emerald-500/40 text-slate-100"
-                              : "bg-white border-slate-200 hover:border-emerald-500/40 text-slate-900 shadow-xs"
-                          }`}
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <div>
-                              <h4 className="font-semibold text-sm leading-snug">{cand.name}</h4>
-                              <p className={`text-xs ${isDark ? "text-slate-400" : "text-slate-600"}`}>
-                                {cand.currentRole || "Candidate"}
-                              </p>
-                            </div>
-                            <span className={`text-sm font-bold font-mono shrink-0 ${isDark ? "text-emerald-400" : "text-emerald-700"}`}>
-                              {cand.matchScore}%
-                            </span>
-                          </div>
-
-                          {cand.matchedSkills && cand.matchedSkills.length > 0 && (
-                            <div className="flex flex-wrap gap-1">
-                              {cand.matchedSkills.slice(0, 3).map((s) => (
-                                <span
-                                  key={s}
-                                  className={`px-2 py-0.5 rounded text-xs font-medium border ${
-                                    isDark
-                                      ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
+                        return (
+                          <div
+                            key={cand.application_id}
+                            onClick={() => setSelectedCandidate(cand)}
+                            className={`p-4 rounded-xl border transition-all cursor-pointer space-y-3 hover:shadow-md ${
+                              isDark
+                                ? "bg-slate-900/90 border-slate-800 hover:border-emerald-500/50 text-slate-100 shadow-sm"
+                                : "bg-white border-slate-200 hover:border-emerald-500/50 text-slate-900 shadow-xs"
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-3">
+                              <div className="min-w-0 flex-1">
+                                <h4 className="font-semibold text-sm leading-snug break-words" title={cand.name}>
+                                  {cand.name}
+                                </h4>
+                                <p className={`text-xs mt-0.5 line-clamp-2 ${isDark ? "text-slate-400" : "text-slate-600"}`}>
+                                  {cand.currentRole || "Candidate"}
+                                </p>
+                              </div>
+                              <span
+                                className={`text-xs font-bold font-mono px-2 py-0.5 rounded-md shrink-0 border ${
+                                  cand.matchScore >= 75
+                                    ? isDark
+                                      ? "bg-emerald-500/15 text-emerald-400 border-emerald-500/30"
                                       : "bg-emerald-50 text-emerald-700 border-emerald-200"
-                                  }`}
+                                    : cand.matchScore >= 50
+                                    ? isDark
+                                      ? "bg-sky-500/15 text-sky-400 border-sky-500/30"
+                                      : "bg-sky-50 text-sky-700 border-sky-200"
+                                    : isDark
+                                    ? "bg-slate-800 text-slate-400 border-slate-700"
+                                    : "bg-slate-100 text-slate-600 border-slate-200"
+                                }`}
+                              >
+                                {Math.round(cand.matchScore)}%
+                              </span>
+                            </div>
+
+                            {cand.matchedSkills && cand.matchedSkills.length > 0 && (
+                              <div className="flex flex-wrap gap-1.5">
+                                {cand.matchedSkills.slice(0, 3).map((s) => (
+                                  <span
+                                    key={s}
+                                    className={`px-2 py-0.5 rounded-md text-[11px] font-medium border ${
+                                      isDark
+                                        ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
+                                        : "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                    }`}
+                                  >
+                                    {s}
+                                  </span>
+                                ))}
+                                {cand.matchedSkills.length > 3 && (
+                                  <span className={`text-[11px] self-center ${isDark ? "text-slate-400" : "text-slate-600"}`}>
+                                    +{cand.matchedSkills.length - 3}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+
+                            {/* Valid transition buttons adhering to PR #12 */}
+                            <div className={`pt-2.5 border-t flex items-center justify-between gap-2 text-xs ${isDark ? "border-slate-800/80" : "border-slate-200"}`}>
+                              {canAdvance && nextStatus && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void moveStage(cand, nextStatus);
+                                  }}
+                                  disabled={savingApplicationId !== null}
+                                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition ${
+                                    isDark
+                                      ? "bg-emerald-500/15 text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/25"
+                                      : "bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100"
+                                  } cursor-pointer disabled:opacity-50`}
                                 >
-                                  {s}
-                                </span>
-                              ))}
-                              {cand.matchedSkills.length > 3 && (
-                                <span className={`text-xs self-center ${isDark ? "text-slate-400" : "text-slate-600"}`}>
-                                  +{cand.matchedSkills.length - 3}
-                                </span>
+                                  {savingApplicationId === cand.application_id
+                                    ? "Saving…"
+                                    : `→ ${APPLICATION_STATUS_LABELS[nextStatus]}`}
+                                </button>
+                              )}
+                              {canReject && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void moveStage(cand, "rejected");
+                                  }}
+                                  disabled={savingApplicationId !== null}
+                                  className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition ${
+                                    isDark
+                                      ? "bg-rose-500/10 text-rose-400 border-rose-500/20 hover:bg-rose-500/20"
+                                      : "bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100"
+                                  } cursor-pointer disabled:opacity-50`}
+                                >
+                                  ✕ Reject
+                                </button>
+                              )}
+                              {!canAdvance && !canReject && (
+                                <span className="text-[11px] text-slate-500 italic">Final state</span>
                               )}
                             </div>
-                          )}
-
-                          {/* Valid transition buttons adhering to PR #12 */}
-                          <div className={`pt-2 border-t flex items-center justify-between gap-1 text-xs ${isDark ? "border-slate-800/80" : "border-slate-200"}`}>
-                            {canAdvance && nextStatus && (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  void moveStage(cand, nextStatus);
-                                }}
-                                disabled={savingApplicationId !== null}
-                                className={`${isDark ? "text-emerald-400" : "text-emerald-700"} font-semibold hover:underline cursor-pointer disabled:opacity-50`}
-                              >
-                                {savingApplicationId === cand.application_id
-                                  ? "Saving…"
-                                  : `→ ${APPLICATION_STATUS_LABELS[nextStatus]}`}
-                              </button>
-                            )}
-                            {canReject && (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  void moveStage(cand, "rejected");
-                                }}
-                                disabled={savingApplicationId !== null}
-                                className={`${isDark ? "text-slate-400 hover:text-rose-400" : "text-slate-600 hover:text-rose-700"} hover:underline cursor-pointer disabled:opacity-50`}
-                              >
-                                ✕ Reject
-                              </button>
-                            )}
-                            {!canAdvance && !canReject && (
-                              <span className="text-[11px] text-slate-500 italic">Final state</span>
-                            )}
                           </div>
-                        </div>
-                      );
-                    })}
+                        );
+                      })
+                    )}
                   </div>
                 </div>
               );
