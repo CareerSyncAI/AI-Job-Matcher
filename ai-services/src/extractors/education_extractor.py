@@ -41,6 +41,13 @@ _PENDING = re.compile(
     re.IGNORECASE,
 )
 _INCOMPLETE = re.compile(r"\b(?:incomplete|not (?:completed|awarded|earned|certified|issued)|withdrew|no degree)\b", re.IGNORECASE)
+# Start each whitespace-sensitive match at the beginning of the run so a
+# failed separator check cannot rescan the same run from each character.
+_DEGREE_PART_SEPARATOR = re.compile(r"[,|;•]|(?<!\s)\s+[-–—]\s+(?!\d)")
+_DEGREE_LABEL_SEPARATOR = re.compile(
+    r"(?<!\s)(?:\s*\(|\s+(?=\d{4}\b|expected\b|in progress\b|not awarded\b|incomplete\b))",
+    re.IGNORECASE,
+)
 _ENROLLMENT = re.compile(r"\b(?:enrolled|admitted|matriculated)\b", re.IGNORECASE)
 _AWARDED = re.compile(r"\b(?:earned|graduated|awarded|conferred|completed)\b", re.IGNORECASE)
 _QUOTED_DEGREE = re.compile(r"^(?:the |my )?(?:vendor|client|colleague|team)\b|^(?:no|without)\s+", re.IGNORECASE)
@@ -53,6 +60,10 @@ _CREDENTIAL_ALIASES = {
     "ccna": "ccna", "cisco certified network associate": "ccna",
     "bls": "bls", "basic life support": "bls",
 }
+_CERTIFICATION_NAME_SEPARATOR = re.compile(
+    r"[|;(]|(?<!\s)\s+(?:[-–—]\s+)?(?=issued by|expires?|expired|expiry|valid until|in progress)",
+    re.IGNORECASE,
+)
 _CERTIFICATION = re.compile(r"\bcertif(?:ied|ication)\b", re.IGNORECASE)
 _TRAINING = re.compile(r"\b(?:course|training|workshop|bootcamp|prep|certificate of completion)\b", re.IGNORECASE)
 _ISSUER = re.compile(r"\bissued by\s+([^|;,]+)", re.IGNORECASE)
@@ -146,8 +157,8 @@ class EducationExtractor:
             if _QUOTED_DEGREE.search(text):
                 continue
             # The degree label precedes institution, dates and explicit status.
-            parts = re.split(r"[,|;•]|\s+[-–—]\s+(?!\d)", text.lstrip("-•* "), maxsplit=4)
-            degree_label = re.split(r"\s*[(]|\s+(?=\d{4}\b|expected\b|in progress\b|not awarded\b|incomplete\b)", parts[0], maxsplit=1, flags=re.IGNORECASE)[0].strip(" -–—")
+            parts = _DEGREE_PART_SEPARATOR.split(text.lstrip("-•* "), maxsplit=4)
+            degree_label = _DEGREE_LABEL_SEPARATOR.split(parts[0], maxsplit=1)[0].strip(" -–—")
             label = re.sub(r"^(?:earned|completed|pursuing)\s+", "", degree_label, flags=re.IGNORECASE)
             parsed = degree_requirement(label)
             if not parsed:
@@ -186,7 +197,7 @@ class EducationExtractor:
         today = date.today()
         for line in (certification_text or "").splitlines():
             text = line.strip()
-            name = re.split(r"[|;(]|\s+(?:[-–—]\s+)?(?=issued by|expires?|expired|expiry|valid until|in progress)", text.lstrip("-•* "), maxsplit=1, flags=re.IGNORECASE)[0].strip(" ,")
+            name = _CERTIFICATION_NAME_SEPARATOR.split(text.lstrip("-•* "), maxsplit=1)[0].strip(" ,")
             name = re.sub(r"^(?:earned|completed|pursuing|active|current|valid)\s+", "", name, flags=re.IGNORECASE)
             if _QUOTED_DEGREE.search(text):
                 continue

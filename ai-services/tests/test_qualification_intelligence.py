@@ -56,6 +56,33 @@ def test_degree_award_year_and_specialization_are_scoped_to_the_record():
     assert EducationExtractor().extract("BA in Accounting | Enrolled 2020") == []
 
 
+@pytest.mark.parametrize(("separator", "text"), [
+    (education_extractor._DEGREE_PART_SEPARATOR, " \t—\t Coast University"),
+    (education_extractor._DEGREE_LABEL_SEPARATOR, "\t (2021)"),
+    (education_extractor._DEGREE_LABEL_SEPARATOR, "\t expected 2029"),
+    (education_extractor._CERTIFICATION_NAME_SEPARATOR, " \t—\t issued by PMI"),
+])
+def test_qualification_separators_start_at_the_whitespace_boundary(separator, text):
+    assert separator.match(text) is not None
+    assert separator.match(text, pos=1) is None
+
+
+def test_qualification_separators_preserve_resume_fields():
+    extractor = EducationExtractor()
+    [degree] = extractor.degrees("BSc in Nursing\t—\tCoast University\t (2018 – 2021)")
+    assert (degree["degree_name"], degree["institution"], degree["graduation_year"]) == (
+        "BSc in Nursing", "Coast University", 2021,
+    )
+
+    [pending] = extractor.degrees("MSc in Accounting\t expected 2029")
+    assert (pending["degree_name"], pending["status"], pending["graduation_year"]) == (
+        "MSc in Accounting", "in_progress", None,
+    )
+
+    [credential] = extractor.certifications("PMP\t—\tissued by PMI | expired 2022")
+    assert (credential["name"], credential["issuer"], credential["status"]) == ("PMP", "PMI", "expired")
+
+
 @pytest.mark.parametrize(("requirement", "status", "reason"), [
     ("Python OR Java", "supported", "compound_or"),
     ("Python AND Java", "not_detected", "compound_and"),
