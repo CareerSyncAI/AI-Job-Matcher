@@ -155,4 +155,6 @@ def test_malformed_and_reversed_date_ranges_safely_ignored(exp_extractor):
     res = exp_extractor.extract(text)
     assert len(res["entries"]) == 1
     assert res["entries"][0]["organization"] == "Good Corp"
-    assert res["total_experience_months"] >= 24
+    # With no months supplied, the known span runs from Dec 2021 to Jan 2023.
+    assert res["total_experience_months"] == 13
+    assert (res["entries"][0]["start_date"], res["entries"][0]["end_date"]) == ("2021", "2023")

@@ -46,7 +46,7 @@ from src.extractors.skill_extractor import SkillExtractor
 from src.normalizers.skill_normalizer import SkillNormalizer
 from src.parsers.docx_parser import DOCXParser
 from src.parsers.pdf_parser import PDFParser
-from src.parsers.section_detector import SectionDetector
+from src.parsers.section_detector import SectionDetector, resolve_section_heading
 from src.similarity.semantic_matcher import SemanticMatcher
 
 app = FastAPI(
@@ -242,24 +242,28 @@ async def extract_entities(payload: ExtractEntitiesRequest):
     start_time = time.time()
     text = payload.text or ""
     sections = payload.sections or {}
+    parsed_sections = section_detector.split_sections(text) if text and not sections.get("experience") else {}
 
     if not sections and text:
-        sections = section_detector.split_sections(text)
+        sections = parsed_sections
 
     # 1. Skill Extraction
     skills_data = skill_extractor.extract_from_sections(sections) if sections else skill_extractor.extract_from_text(text)
 
-    # 2. Experience Extraction
-    exp_text = sections.get("experience", text)
-    if "projects" in sections and "experience" not in sections:
-        # When the caller supplied project sections, require a work boundary
-        # before treating dates in the accompanying raw text as employment.
-        exp_text = section_detector.split_sections(text).get("experience", "")
-    exp_data = experience_extractor.extract(exp_text)
+    # A caller can provide partial sections. Only fall back to headless text
+    # when there is no explicit section boundary or caller-supplied section.
+    exp_text = sections.get("experience") or parsed_sections.get("experience", "")
+    headless = not payload.sections and not any(
+        resolve_section_heading(line.replace("：", ":", 1).split(":", 1)[0]) for line in text.splitlines()
+    )
+    exp_data = experience_extractor.extract(exp_text or (text if headless else ""), require_role_header=headless)
 
     # 3. Education Extraction
-    edu_text = sections.get("education", text)
-    edu_data = education_extractor.extract(edu_text)
+    degrees = education_extractor.degrees(sections.get("education", ""))
+    credentials = education_extractor.certifications(sections.get("certifications", ""))
+    qualifications = {}
+    if degrees or credentials:
+        qualifications["qualifications"] = {"degrees": degrees, "credentials": credentials}
 
     duration_ms = int((time.time() - start_time) * 1000)
 
@@ -272,12 +276,13 @@ async def extract_entities(payload: ExtractEntitiesRequest):
             experience=[ExperienceEntity.model_validate(e) for e in exp_data["entries"]],
             total_experience_months=exp_data["total_experience_months"],
             total_experience_years=exp_data["total_experience_years"],
-            education=[EducationEntity.model_validate(e) for e in edu_data],
+            education=[EducationEntity.model_validate(e) for e in degrees if e["status"] == "reported"],
         ),
         extraction_metadata={
             "total_skills_detected": len(skills_data),
             "total_experience_entries": len(exp_data["entries"]),
-            "duration_ms": duration_ms
+            "duration_ms": duration_ms,
+            **qualifications,
         }
     )
 

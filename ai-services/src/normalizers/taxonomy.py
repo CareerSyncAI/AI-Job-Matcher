@@ -199,6 +199,26 @@ CANONICAL_SKILLS: dict[str, tuple[str, list[str]]] = {
     "Social Media Marketing": (DOMAINS["MARKETING"], ["social media marketing", "social media campaigns"]),
 }
 
+# Requirement evidence keeps named tools and languages separate where the entity
+# taxonomy groups them under a platform. Each tuple starts with its evidence key.
+_REQUIREMENT_TOOL_NAMES = (
+    ("S3", "Amazon S3", "AWS S3"),
+    ("EC2", "Amazon EC2", "AWS EC2"),
+    ("AWS Lambda", "Amazon Lambda", "Lambda"),
+    ("C#", "CSharp", "C-Sharp"),
+    (".NET", "Dotnet"),
+    (".NET Core",),
+    (".NET Framework",),
+    ("ASP.NET",),
+    ("ASP.NET Core",),
+    (".NET 6",),
+    (".NET 7",),
+    (".NET 8",),
+)
+REQUIREMENT_TOOL_ALIASES = {
+    alias.casefold(): names for names in _REQUIREMENT_TOOL_NAMES for alias in names
+}
+
 # Reverse index: alias_lower -> (canonical_name, category)
 ALIAS_LOOKUP: dict[str, tuple[str, str]] = {}
 for canonical, (category, aliases) in CANONICAL_SKILLS.items():

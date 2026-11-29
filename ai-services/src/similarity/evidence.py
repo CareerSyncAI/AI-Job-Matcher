@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import Any, TypedDict
 
 from src.normalizers.acronym_context import AMBIGUOUS_CONTEXT, skill_in_context
-from src.normalizers.taxonomy import ALIAS_LOOKUP, CANONICAL_SKILLS
+from src.normalizers.taxonomy import ALIAS_LOOKUP, CANONICAL_SKILLS, REQUIREMENT_TOOL_ALIASES
+from src.similarity.requirements import RequirementEvaluator, requirement_skill_key
 
 _NEGATION = re.compile(
     r"\b(?:no|not|never|without|lack(?:s|ed|ing)?)\b.{0,48}\b(?:experience|proficiency|expertise|use|uses|using|used|worked|knowledge|familiar)\b"
@@ -89,7 +90,9 @@ def skill_key(label: str) -> str:
     return entry[0].casefold() if entry else normalized
 
 
-def distinct_text_lines(text: str, skills: set[str], seen: set[str]) -> list[str]:
+def distinct_text_lines(
+    text: str, skills: set[str], seen: set[str], *, label_key: Callable[[str], str] = skill_key
+) -> list[str]:
     """Keep prose intact while dropping exact copies of structured skill lists."""
     retained = []
     for line in text.splitlines():
@@ -98,7 +101,7 @@ def distinct_text_lines(text: str, skills: set[str], seen: set[str]) -> list[str
         if not key or key in seen:
             continue
         items = {
-            skill_key(item) for part in _LIST_SEPARATOR.split(line)
+            label_key(item) for part in _LIST_SEPARATOR.split(line)
             if (item := part.strip(" \t-*•"))
         } if skills else set()
         if not items or not items <= skills:
@@ -107,20 +110,23 @@ def distinct_text_lines(text: str, skills: set[str], seen: set[str]) -> list[str
     return retained
 
 
-def unique_profile_lines(candidate_profile: dict[str, Any], skills: Iterable[str] = ()) -> list[str]:
+def unique_profile_lines(
+    candidate_profile: dict[str, Any], skills: Iterable[str] = (), *,
+    label_key: Callable[[str], str] = skill_key,
+) -> list[str]:
     """Collect verbatim profile lines once across headline, summary and sections."""
     sections = candidate_profile.get("sections")
     fields = [candidate_profile.get("headline"), candidate_profile.get("experience_summary")]
     if isinstance(sections, dict):
         fields.extend(sections.values())
 
-    labels = {skill_key(skill) for skill in skills}
+    labels = {label_key(skill) for skill in skills}
     lines: list[str] = []
     seen: set[str] = set()
     for field in fields:
         if not isinstance(field, str):
             continue
-        lines.extend(distinct_text_lines(field, labels, seen))
+        lines.extend(distinct_text_lines(field, labels, seen, label_key=label_key))
     return lines
 
 
@@ -135,34 +141,42 @@ def evaluate_skill_evidence(
     candidate_profile: dict[str, Any], job_requisition: dict[str, Any]
 ) -> SkillEvidenceOutput:
     """Evaluate original profile text independently of semantic scoring or chunking."""
-    skills = unique_candidate_skills(candidate_profile.get("skills"))
+    skills = unique_skill_items(candidate_profile.get("skills"))
     # Keep claims in independent fields from becoming one classifier sentence.
-    source_text = "\n".join(unique_profile_lines(candidate_profile, skills))
+    source_text = "\n".join(unique_profile_lines(candidate_profile, skills, label_key=requirement_skill_key))
     sentences = _SENTENCE_BOUNDARY.split(source_text)
     has_substantive_text = len(" ".join(source_text.split())) >= 20
+    sections = candidate_profile.get("sections")
+    evaluator = RequirementEvaluator(
+        sections if isinstance(sections, dict) else {},
+        lambda skill: _classify_skill_evidence(skill, skills, sentences),
+        has_resume_text=has_substantive_text,
+    )
     evidence_status: dict[str, list[str]] = {
         "supported": [], "not_detected": [], "insufficient_information": [],
     }
     breakdown: list[dict[str, Any]] = []
     missing: list[str] = []
+    seen: set[str] = set()
     for category in ("required", "preferred"):
         for skill in unique_skill_items(job_requisition.get(f"{category}_skills")):
-            status, quote, verification_type, note = _classify_skill_evidence(skill, skills, sentences)
-            if verification_type == "unmentioned" and not has_substantive_text:
-                status = "insufficient_information"
-                verification_type = "insufficient_material"
-                note = "Candidate text is too sparse or missing to verify requirement."
-            evidence_status[status].append(skill)
-            if status != "supported":
+            key = requirement_skill_key(skill)
+            if key in seen:
+                continue
+            seen.add(key)
+            row = evaluator.evaluate(skill)
+            evidence_status[row.status].append(skill)
+            if row.status != "supported":
                 missing.append(skill)
             breakdown.append({
                 "requirement": skill,
                 "category": category,
-                "status": status,
-                "evidence_quote": quote,
-                "verification_type": verification_type,
+                "status": row.status,
+                "evidence_quote": row.quote,
+                "verification_type": row.kind,
                 "is_confirmed_gap": False,
-                "note": note,
+                "note": row.note,
+                **row.details,
             })
 
     return {
@@ -182,6 +196,8 @@ def _requirement_pattern(skill: str) -> re.Pattern[str]:
 
 def _search_terms_for_requirement(skill: str) -> list[str]:
     """Expand a skill requirement to its canonical name and taxonomy aliases (longest first)."""
+    if specific := REQUIREMENT_TOOL_ALIASES.get(skill.casefold()):
+        return sorted(specific, key=len, reverse=True)
     terms: list[str] = [skill]
     entry = ALIAS_LOOKUP.get(skill.casefold())
     if entry:
@@ -249,10 +265,9 @@ def _classify_skill_evidence(
 
     search_terms = _search_terms_for_requirement(skill)
     patterns = [(term, _requirement_pattern(term)) for term in search_terms]
-    declared = any(
-        pat.fullmatch(item)
-        for _, pat in patterns
-        for item in declared_items
+    declared = next(
+        (item for item in declared_items if any(pat.fullmatch(item) for _, pat in patterns)),
+        None,
     )
     compound_patterns = [pattern for term, pattern in patterns if _CLAUSE_CONNECTOR.search(term)]
     mentions: list[dict[str, str]] = []
@@ -276,6 +291,8 @@ def _classify_skill_evidence(
             for term, pattern in patterns:
                 alias = term.casefold()
                 for match in pattern.finditer(clause):
+                    if alias == "lambda" and not re.search(r"\b(?:aws|amazon|serverless)\b", clause, re.I):
+                        continue
                     if alias in AMBIGUOUS_CONTEXT and not skill_in_context(alias, clause, match.end()):
                         continue
                     span = (match.start(), match.end())
@@ -332,7 +349,7 @@ def _classify_skill_evidence(
     if negated:
         return "not_detected", negated[0]["quote"], "explicit_negation", "Candidate text explicitly negates experience or proficiency."
     if declared:
-        return "supported", f"Declared skill item: '{skill}'", "declared_skill_token", "Declared skill; proficiency level is not independently verified."
+        return "supported", f"Declared skill item: '{declared}'", "declared_skill_token", "The profile lists this skill. Ask for an example of use if proficiency matters."
     if mentions:
         item = mentions[0]
         note = {
