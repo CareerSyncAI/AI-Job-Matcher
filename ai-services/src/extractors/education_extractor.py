@@ -41,13 +41,11 @@ _PENDING = re.compile(
     re.IGNORECASE,
 )
 _INCOMPLETE = re.compile(r"\b(?:incomplete|not (?:completed|awarded|earned|certified|issued)|withdrew|no degree)\b", re.IGNORECASE)
-# Start each whitespace-sensitive match at the beginning of the run so a
-# failed separator check cannot rescan the same run from each character.
-_DEGREE_PART_SEPARATOR = re.compile(r"[,|;•]|(?<!\s)\s+[-–—]\s+(?!\d)")
-_DEGREE_LABEL_SEPARATOR = re.compile(
-    r"(?<!\s)(?:\s*\(|\s+(?=\d{4}\b|expected\b|in progress\b|not awarded\b|incomplete\b))",
-    re.IGNORECASE,
-)
+# A token match always consumes its entire whitespace run. Delimiter checks
+# run at token boundaries and never restart inside a whitespace run.
+_LAYOUT_TOKEN = re.compile(r"\s+|[,|;•(]")
+_WHITESPACE_RUN = re.compile(r"\s+")
+_DEGREE_LABEL_SUFFIX = re.compile(r"\d{4}\b|expected\b|in progress\b|not awarded\b|incomplete\b", re.IGNORECASE)
 _ENROLLMENT = re.compile(r"\b(?:enrolled|admitted|matriculated)\b", re.IGNORECASE)
 _AWARDED = re.compile(r"\b(?:earned|graduated|awarded|conferred|completed)\b", re.IGNORECASE)
 _QUOTED_DEGREE = re.compile(r"^(?:the |my )?(?:vendor|client|colleague|team)\b|^(?:no|without)\s+", re.IGNORECASE)
@@ -60,10 +58,7 @@ _CREDENTIAL_ALIASES = {
     "ccna": "ccna", "cisco certified network associate": "ccna",
     "bls": "bls", "basic life support": "bls",
 }
-_CERTIFICATION_NAME_SEPARATOR = re.compile(
-    r"[|;(]|(?<!\s)\s+(?:[-–—]\s+)?(?=issued by|expires?|expired|expiry|valid until|in progress)",
-    re.IGNORECASE,
-)
+_CERTIFICATION_DETAIL = re.compile(r"issued by|expires?|expired|expiry|valid until|in progress", re.IGNORECASE)
 _CERTIFICATION = re.compile(r"\bcertif(?:ied|ication)\b", re.IGNORECASE)
 _TRAINING = re.compile(r"\b(?:course|training|workshop|bootcamp|prep|certificate of completion)\b", re.IGNORECASE)
 _ISSUER = re.compile(r"\bissued by\s+([^|;,]+)", re.IGNORECASE)
@@ -75,6 +70,60 @@ _EXPIRES = re.compile(
     re.IGNORECASE,
 )
 _DEGREE_CONTINUATION = re.compile(rf"(?:{_YEAR}(?:\s*[-–—]\s*(?:{_YEAR}|present))?|(?:expected|anticipated|in progress)\b.*)", re.IGNORECASE)
+
+
+def _space_after_dash(text: str, position: int) -> re.Match[str] | None:
+    if position < len(text) and text[position] in "-–—":
+        return _WHITESPACE_RUN.match(text, position + 1)
+    return None
+
+
+def _degree_parts(text: str) -> list[str]:
+    parts: list[str] = []
+    start = 0
+    for token in _LAYOUT_TOKEN.finditer(text):
+        left, right = token.span()
+        if left < start or token[0] == "(":
+            continue
+        if token[0][0].isspace():
+            gap = _space_after_dash(text, right)
+            if gap is None:
+                continue
+            right = gap.end()
+            if right < len(text) and text[right].isdecimal():
+                # Preserve the prior delimiter behavior for a date preceded
+                # by multiple layout spaces.
+                right -= 1
+                if right == gap.start():
+                    continue
+        parts.append(text[start:left])
+        start = right
+        if len(parts) == 4:
+            break
+    parts.append(text[start:])
+    return parts
+
+
+def _degree_label(text: str) -> str:
+    for token in _LAYOUT_TOKEN.finditer(text):
+        if token[0] == "(":
+            return text[:token.start()].rstrip().strip(" -–—")
+        if token[0][0].isspace() and _DEGREE_LABEL_SUFFIX.match(text, token.end()):
+            return text[:token.start()].strip(" -–—")
+    return text.strip(" -–—")
+
+
+def _certification_name(text: str) -> str:
+    for token in _LAYOUT_TOKEN.finditer(text):
+        if token[0] in "|;(":
+            return text[:token.start()].strip(" ,")
+        if token[0][0].isspace():
+            gap = _space_after_dash(text, token.end())
+            if _CERTIFICATION_DETAIL.match(text, token.end()) or (
+                gap is not None and _CERTIFICATION_DETAIL.match(text, gap.end())
+            ):
+                return text[:token.start()].strip(" ,")
+    return text.strip(" ,")
 
 
 def degree_requirement(label: str) -> tuple[str, str | None] | None:
@@ -157,8 +206,8 @@ class EducationExtractor:
             if _QUOTED_DEGREE.search(text):
                 continue
             # The degree label precedes institution, dates and explicit status.
-            parts = _DEGREE_PART_SEPARATOR.split(text.lstrip("-•* "), maxsplit=4)
-            degree_label = _DEGREE_LABEL_SEPARATOR.split(parts[0], maxsplit=1)[0].strip(" -–—")
+            parts = _degree_parts(text.lstrip("-•* "))
+            degree_label = _degree_label(parts[0])
             label = re.sub(r"^(?:earned|completed|pursuing)\s+", "", degree_label, flags=re.IGNORECASE)
             parsed = degree_requirement(label)
             if not parsed:
@@ -197,7 +246,7 @@ class EducationExtractor:
         today = date.today()
         for line in (certification_text or "").splitlines():
             text = line.strip()
-            name = _CERTIFICATION_NAME_SEPARATOR.split(text.lstrip("-•* "), maxsplit=1)[0].strip(" ,")
+            name = _certification_name(text.lstrip("-•* "))
             name = re.sub(r"^(?:earned|completed|pursuing|active|current|valid)\s+", "", name, flags=re.IGNORECASE)
             if _QUOTED_DEGREE.search(text):
                 continue

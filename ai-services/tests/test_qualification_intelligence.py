@@ -56,15 +56,10 @@ def test_degree_award_year_and_specialization_are_scoped_to_the_record():
     assert EducationExtractor().extract("BA in Accounting | Enrolled 2020") == []
 
 
-@pytest.mark.parametrize(("separator", "text"), [
-    (education_extractor._DEGREE_PART_SEPARATOR, " \t—\t Coast University"),
-    (education_extractor._DEGREE_LABEL_SEPARATOR, "\t (2021)"),
-    (education_extractor._DEGREE_LABEL_SEPARATOR, "\t expected 2029"),
-    (education_extractor._CERTIFICATION_NAME_SEPARATOR, " \t—\t issued by PMI"),
-])
-def test_qualification_separators_start_at_the_whitespace_boundary(separator, text):
-    assert separator.match(text) is not None
-    assert separator.match(text, pos=1) is None
+def test_qualification_layout_tokenizer_consumes_complete_runs():
+    text = "BSc \t in Nursing\t— \tCoast University (2021)"
+    tokens = [token[0] for token in education_extractor._LAYOUT_TOKEN.finditer(text)]
+    assert tokens == [" \t ", " ", "\t", " \t", " ", " ", "("]
 
 
 def test_qualification_separators_preserve_resume_fields():
