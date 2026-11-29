@@ -307,7 +307,7 @@ def test_postgres_upgrade_from_0002_preserves_data_and_fks(pg_engine):
 
         version = conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
         assert len(version) <= 32
-        assert version == "0006_retry_uniqueness"
+        assert version == "0007_add_withdrawn_status"
 
     inspector = inspect(pg_engine)
     history_fks = {fk["referred_table"] for fk in inspector.get_foreign_keys("application_status_history")}

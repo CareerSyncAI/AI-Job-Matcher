@@ -7,6 +7,7 @@ import { getApplicationStatusLabel } from "@/lib/applicationStatus";
 import { useTheme } from "@/lib/theme";
 import { useAuth } from "@/lib/auth";
 import { ProtectedRoute } from "@/components/ProtectedRoute";
+import { Modal } from "@/components/Modal";
 import { SkeletonCard, SkeletonDashboardMetric } from "@/components/SkeletonLoader";
 import {
   IconTarget,
@@ -27,7 +28,7 @@ interface ApplicationItem {
   id: string;
   job_id: string;
   candidate_id: string;
-  status: "new" | "under_review" | "shortlisted" | "interviewing" | "offered" | "hired" | "rejected" | string;
+  status: "new" | "under_review" | "shortlisted" | "interviewing" | "offered" | "hired" | "rejected" | "withdrawn" | string;
   applied_at: string;
   status_history?: ApplicationStatusHistoryItem[];
   job_title?: string;
@@ -59,6 +60,9 @@ export default function CandidateApplicationsPage() {
   const [activeFilter, setActiveFilter] = useState<string>("ALL");
   const [searchQuery, setSearchQuery] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
+  const [confirmWithdrawApp, setConfirmWithdrawApp] = useState<ApplicationItem | null>(null);
+  const [withdrawingId, setWithdrawingId] = useState<string | null>(null);
+  const [withdrawError, setWithdrawError] = useState<string | null>(null);
 
   const handleRefresh = useCallback(() => {
     setLoading(true);
@@ -87,9 +91,14 @@ export default function CandidateApplicationsPage() {
           return;
         }
 
-        // Deduplicate job lookups: fetch each unique job_id only once
-        const uniqueJobIds = Array.from(
-          new Set(appsData.map((app) => app.job_id).filter(Boolean))
+        // Deduplicate job lookups: only query /jobs/{jobId} for items missing backend metadata (B25/B28 optimization)
+        const missingMetadataJobIds = Array.from(
+          new Set(
+            appsData
+              .filter((app) => !app.job_title)
+              .map((app) => app.job_id)
+              .filter(Boolean)
+          )
         );
 
         const jobCache = new Map<
@@ -102,33 +111,44 @@ export default function CandidateApplicationsPage() {
           }
         >();
 
-        await Promise.all(
-          uniqueJobIds.map(async (jobId) => {
-            try {
-              const jobRes = await api.get(`/jobs/${jobId}`, { signal });
-              jobCache.set(jobId, {
-                job_title: jobRes.data?.title || "Engineering Role",
-                company_name: jobRes.data?.department || "Verified Hiring Partner",
-                location: jobRes.data?.location || "Remote",
-                is_job_closed: false,
-              });
-            } catch (err: unknown) {
-              if (signal.aborted) return;
-              const statusCode = (err as { response?: { status?: number } })?.response?.status;
-              const isClosed = statusCode === 404;
-              jobCache.set(jobId, {
-                job_title: isClosed ? "Role Application (Requisition Closed)" : "Role Application",
-                company_name: "Hiring Organization",
-                location: "Remote / Hybrid",
-                is_job_closed: isClosed,
-              });
-            }
-          })
-        );
+        if (missingMetadataJobIds.length > 0) {
+          await Promise.all(
+            missingMetadataJobIds.map(async (jobId) => {
+              try {
+                const jobRes = await api.get(`/jobs/${jobId}`, { signal });
+                jobCache.set(jobId, {
+                  job_title: jobRes.data?.title || "Engineering Role",
+                  company_name: jobRes.data?.department || "Verified Hiring Partner",
+                  location: jobRes.data?.location || "Remote",
+                  is_job_closed: false,
+                });
+              } catch (err: unknown) {
+                if (signal.aborted) return;
+                const statusCode = (err as { response?: { status?: number } })?.response?.status;
+                const isClosed = statusCode === 404;
+                jobCache.set(jobId, {
+                  job_title: isClosed ? "Role Application (Requisition Closed)" : "Role Application",
+                  company_name: "Hiring Organization",
+                  location: "Remote / Hybrid",
+                  is_job_closed: isClosed,
+                });
+              }
+            })
+          );
+        }
 
         if (signal.aborted) return;
 
         const enriched = appsData.map((app) => {
+          if (app.job_title) {
+            return {
+              ...app,
+              job_title: app.job_title,
+              company_name: app.company_name || "Verified Hiring Partner",
+              location: app.location || "Remote / Hybrid",
+              is_job_closed: Boolean(app.is_job_closed),
+            };
+          }
           const cached = jobCache.get(app.job_id);
           return {
             ...app,
@@ -163,6 +183,37 @@ export default function CandidateApplicationsPage() {
       controller.abort();
     };
   }, [user, refreshKey]);
+
+  const handleConfirmWithdraw = async () => {
+    if (!confirmWithdrawApp) return;
+    const appId = confirmWithdrawApp.id;
+    setWithdrawingId(appId);
+    setWithdrawError(null);
+    try {
+      const res = await api.post(`/applications/${appId}/withdraw`);
+      const updated = res.data;
+      setApplications((prev) =>
+        prev.map((app) => {
+          if (app.id !== appId) return app;
+          const newHistory = updated?.status_history || [
+            ...(app.status_history || []),
+            { from_status: app.status, to_status: "withdrawn", changed_at: new Date().toISOString() },
+          ];
+          return {
+            ...app,
+            status: "withdrawn",
+            status_history: newHistory,
+          };
+        })
+      );
+      setConfirmWithdrawApp(null);
+    } catch (err: unknown) {
+      console.error("Failed to withdraw application:", err);
+      setWithdrawError(getApiErrorMessage(err, "Failed to withdraw application. Please try again."));
+    } finally {
+      setWithdrawingId(null);
+    }
+  };
 
   const getStatusBadge = (status: string) => {
     const s = status?.toLowerCase();
@@ -551,6 +602,31 @@ export default function CandidateApplicationsPage() {
                       >
                         Job Details
                       </Link>
+
+                      {(() => {
+                        const s = app.status?.toLowerCase();
+                        const canWithdraw = s !== "withdrawn" && s !== "rejected" && s !== "hired";
+                        if (!canWithdraw) return null;
+                        const isPending = withdrawingId === app.id;
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setWithdrawError(null);
+                              setConfirmWithdrawApp(app);
+                            }}
+                            disabled={isPending}
+                            className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                              isDark
+                                ? "bg-rose-500/10 border-rose-500/30 text-rose-400 hover:bg-rose-500/20"
+                                : "bg-rose-50 border-rose-200 text-rose-600 hover:bg-rose-100"
+                            }`}
+                            title="Withdraw this application from active review"
+                          >
+                            Withdraw
+                          </button>
+                        );
+                      })()}
                     </div>
                   </div>
 
@@ -657,6 +733,71 @@ export default function CandidateApplicationsPage() {
           })
         )}
       </div>
+
+      {/* Withdrawal Confirmation Modal */}
+      {confirmWithdrawApp && (
+        <Modal
+          isOpen={true}
+          onClose={() => {
+            if (!withdrawingId) {
+              setConfirmWithdrawApp(null);
+              setWithdrawError(null);
+            }
+          }}
+          title="Withdraw Application"
+          description="Confirm withdrawal from active recruiter evaluation."
+          maxWidth="max-w-md"
+        >
+          <div className="space-y-4 pt-2">
+            <p className={`text-xs sm:text-sm leading-relaxed ${isDark ? "text-slate-300" : "text-slate-600"}`}>
+              Are you sure you want to withdraw your application for{" "}
+              <strong className={isDark ? "text-white" : "text-slate-900"}>
+                {confirmWithdrawApp.job_title || "this role"}
+              </strong>{" "}
+              at{" "}
+              <strong className={isDark ? "text-white" : "text-slate-900"}>
+                {confirmWithdrawApp.company_name || "the hiring organization"}
+              </strong>
+              ?
+            </p>
+            <p className="text-xs text-rose-400 bg-rose-500/10 border border-rose-500/20 p-3 rounded-xl">
+              This action cannot be undone. Once withdrawn, recruiters will no longer advance your application for this requisition.
+            </p>
+
+            {withdrawError && (
+              <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-xs text-rose-400">
+                {withdrawError}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-3 pt-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmWithdrawApp(null);
+                  setWithdrawError(null);
+                }}
+                disabled={Boolean(withdrawingId)}
+                className={`px-4 py-2 rounded-xl text-xs font-semibold border transition ${
+                  isDark
+                    ? "bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700"
+                    : "bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200"
+                }`}
+              >
+                Keep Application
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmWithdraw}
+                disabled={Boolean(withdrawingId)}
+                className="px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-semibold shadow-xs transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                {withdrawingId ? "Withdrawing..." : "Confirm Withdrawal"}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
     </div>
     </ProtectedRoute>
   );

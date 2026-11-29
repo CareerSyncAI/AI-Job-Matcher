@@ -1,5 +1,4 @@
 import uuid
-from datetime import UTC, datetime
 
 import pytest
 from fastapi.testclient import TestClient
@@ -303,3 +302,261 @@ def test_b21_resume_deletion_conflict_when_run_active(client: TestClient, db_ses
     body = resp.json()
     err_msg = body.get("error", {}).get("message", "") or body.get("detail", "")
     assert "in progress" in err_msg.lower()
+
+
+def test_b29_account_isolation_and_terminal_withdrawal_conflict(client: TestClient, db_session, auth_candidate, recruiter_profile):
+    """Verify candidate account isolation and rejection of terminal withdrawal (B29)."""
+    user_a, cand_a, token_a = auth_candidate
+    recruiter = recruiter_profile
+
+    # Create candidate B
+    user_b = User(
+        email=f"cand_b_{uuid.uuid4().hex[:8]}@example.com",
+        password_hash=hash_password("pw"),
+        role=UserRole.CANDIDATE,
+        is_active=True,
+    )
+    db_session.add(user_b)
+    db_session.flush()
+    cand_b = CandidateProfile(user_id=user_b.id, name="Candidate B")
+    db_session.add(cand_b)
+    db_session.commit()
+    token_b, _ = create_access_token(user_b.id, user_b.role)
+
+    # Job & Candidate A Application
+    job = Job(
+        title="DevOps Engineer",
+        description="CI/CD and Cloud infrastructure",
+        status=JobStatus.OPEN,
+        recruiter_id=recruiter.id,
+        employment_type="Full-time",
+        work_arrangement="remote",
+        skills_weight=35,
+        experience_weight=35,
+        education_weight=15,
+        semantic_weight=15,
+    )
+    db_session.add(job)
+    db_session.flush()
+
+    resume_a = Resume(
+        candidate_id=cand_a.id,
+        storage_key="dummy_a",
+        original_filename="a.pdf",
+        processing_status=ProcessingStatus.COMPLETED,
+        mime_type="application/pdf",
+        byte_size=512,
+        sha256="d" * 64,
+    )
+    db_session.add(resume_a)
+    db_session.flush()
+
+    app_a = Application(
+        job_id=job.id,
+        candidate_id=cand_a.id,
+        resume_id=resume_a.id,
+        status=ApplicationStatus.NEW,
+    )
+    db_session.add(app_a)
+    db_session.commit()
+
+    # Candidate B tries to withdraw Candidate A's application -> 404 Not Found (account isolation)
+    resp_cross = client.post(
+        f"/api/v1/applications/{app_a.id}/withdraw",
+        headers={"Authorization": f"Bearer {token_b}"},
+    )
+    assert resp_cross.status_code == 404
+
+    # Candidate A withdraws own application -> 200 OK
+    resp_withdraw = client.post(
+        f"/api/v1/applications/{app_a.id}/withdraw",
+        headers={"Authorization": f"Bearer {token_a}"},
+    )
+    assert resp_withdraw.status_code == 200
+    assert resp_withdraw.json()["status"] == "withdrawn"
+
+    # Recruiter attempts to advance the withdrawn application -> 409 Conflict
+    rec_user = db_session.get(User, recruiter.user_id)
+    rec_token, _ = create_access_token(rec_user.id, rec_user.role)
+    resp_rec = client.patch(
+        f"/api/v1/applications/{app_a.id}/status",
+        json={"status": "under_review"},
+        headers={"Authorization": f"Bearer {rec_token}"},
+    )
+    assert resp_rec.status_code == 409
+    body_rec = resp_rec.json()
+    err_msg = body_rec.get("error", {}).get("message", "") or body_rec.get("detail", "")
+    assert "cannot move from 'withdrawn'" in err_msg.lower()
+
+
+def test_b29_audit_trail_emitted_on_withdrawal_and_resume_deletion(client: TestClient, db_session, auth_candidate, recruiter_profile):
+    """Verify structured audit records exist for application_withdrawn and resume_deleted (B26/B29)."""
+    from app.models.entities import AuditEvent
+
+    user, candidate, token = auth_candidate
+    recruiter = recruiter_profile
+
+    job = Job(
+        title="Security Engineer",
+        description="AppSec and Compliance",
+        status=JobStatus.OPEN,
+        recruiter_id=recruiter.id,
+        employment_type="Full-time",
+        work_arrangement="remote",
+        skills_weight=35,
+        experience_weight=35,
+        education_weight=15,
+        semantic_weight=15,
+    )
+    db_session.add(job)
+    db_session.flush()
+
+    resume = Resume(
+        candidate_id=candidate.id,
+        storage_key="audit_test_key",
+        original_filename="security_resume.pdf",
+        processing_status=ProcessingStatus.COMPLETED,
+        mime_type="application/pdf",
+        byte_size=512,
+        sha256="e" * 64,
+    )
+    db_session.add(resume)
+    db_session.flush()
+
+    app = Application(
+        job_id=job.id,
+        candidate_id=candidate.id,
+        resume_id=resume.id,
+        status=ApplicationStatus.NEW,
+    )
+    db_session.add(app)
+    db_session.commit()
+
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # 1. Withdraw application
+    client.post(f"/api/v1/applications/{app.id}/withdraw", headers=headers)
+
+    withdraw_event = (
+        db_session.query(AuditEvent)
+        .filter(AuditEvent.action == "application_withdrawn", AuditEvent.resource_id == app.id)
+        .one_or_none()
+    )
+    assert withdraw_event is not None
+    assert withdraw_event.actor_user_id == user.id
+    assert withdraw_event.resource_type == "application"
+
+    # 2. Delete an unattached resume
+    standalone_resume = Resume(
+        candidate_id=candidate.id,
+        storage_key="unattached_key",
+        original_filename="old_cv.pdf",
+        processing_status=ProcessingStatus.COMPLETED,
+        mime_type="application/pdf",
+        byte_size=512,
+        sha256="f" * 64,
+    )
+    db_session.add(standalone_resume)
+    db_session.commit()
+
+    res_del = client.delete(f"/api/v1/resumes/{standalone_resume.id}", headers=headers)
+    assert res_del.status_code == 204
+
+    del_event = (
+        db_session.query(AuditEvent)
+        .filter(AuditEvent.action == "resume_deleted", AuditEvent.resource_id == standalone_resume.id)
+        .one_or_none()
+    )
+    assert del_event is not None
+    assert del_event.actor_user_id == user.id
+    assert del_event.metadata_json.get("filename") == "old_cv.pdf"
+
+
+def test_b29_empirical_recommendation_performance_benchmark():
+    """Empirically measure that precomputed candidate data improves evaluation throughput (B29)."""
+    import time
+
+    engine = DeterministicEvaluationEngine()
+    weights = Weights(50, 30, 10, 10)
+
+    resume_text = (
+        "Principal Software Architect with deep experience in Python, FastAPI, Django, "
+        "PostgreSQL, Redis, Apache Kafka, Docker, Kubernetes, AWS, Terraform, and system design. "
+        "Designed and maintained distributed data ingestion pipelines processing millions of events daily."
+    )
+    candidate = CandidateProfile(
+        id=uuid.uuid4(),
+        user_id=uuid.uuid4(),
+        name="Benchmark Candidate",
+        headline="Principal Software Architect",
+        total_experience_years=10.0,
+        education={"degree": "Master of Science", "skills": ["Python", "FastAPI", "Kubernetes", "Kafka"]},
+    )
+    resume = Resume(
+        id=uuid.uuid4(),
+        candidate_id=candidate.id,
+        extracted_text=resume_text,
+        processing_status=ProcessingStatus.COMPLETED,
+    )
+
+    # Generate 20 distinct jobs to evaluate
+    jobs = []
+    for i in range(20):
+        j = Job(
+            id=uuid.uuid4(),
+            title=f"Backend Engineer Level {i}",
+            description=f"Job requirement description for engineering position {i} focusing on scalable architectures.",
+            skills_weight=50,
+            experience_weight=30,
+            education_weight=10,
+            semantic_weight=10,
+            experience_min_years=float(i % 5 + 1),
+            education_required="Bachelor",
+            status=JobStatus.OPEN,
+            employment_type="Full-time",
+            work_arrangement="remote",
+        )
+        j.skills = [
+            JobSkill(id=uuid.uuid4(), job_id=j.id, name="Python", required=True),
+            JobSkill(id=uuid.uuid4(), job_id=j.id, name="FastAPI", required=True),
+            JobSkill(id=uuid.uuid4(), job_id=j.id, name="Docker", required=False),
+            JobSkill(id=uuid.uuid4(), job_id=j.id, name="Kafka", required=False),
+        ]
+        jobs.append(j)
+
+    # 1. Unoptimized: re-extract on every job
+    t0 = time.perf_counter()
+    scores_unoptimized = []
+    for j in jobs:
+        res = engine.evaluate(job=j, candidate=candidate, resume=resume, weights=weights)
+        scores_unoptimized.append(res["overall_score"])
+    t_unoptimized = time.perf_counter() - t0
+
+    # 2. Precomputed candidate data
+    t1 = time.perf_counter()
+    skill_evidence = taxonomy.extract_skill_evidence_from_text(resume_text)
+    detected_skills_map = {s["canonical_name"].casefold(): s for s in skill_evidence["supported"]}
+    unsupported_skills_map = {s["canonical_name"].casefold(): s for s in skill_evidence["unsupported"]}
+    candidate_declared_skills = {"python", "fastapi", "kubernetes", "kafka"}
+    valid_declared = {s for s in candidate_declared_skills if s not in unsupported_skills_map}
+    all_candidate_skills = set(detected_skills_map.keys()).union(valid_declared)
+    candidate_corpus = f"{candidate.name or ''} {candidate.headline or ''} {resume_text} {' '.join(all_candidate_skills)}"
+
+    precomputed = {
+        "detected_skills_map": detected_skills_map,
+        "unsupported_skills_map": unsupported_skills_map,
+        "all_candidate_skills": all_candidate_skills,
+        "candidate_years_raw": candidate.total_experience_years,
+        "candidate_degree": "Master of Science",
+        "candidate_corpus": candidate_corpus,
+    }
+
+    scores_precomputed = []
+    for j in jobs:
+        res = engine.evaluate(job=j, candidate=candidate, resume=resume, weights=weights, precomputed_candidate_data=precomputed)
+        scores_precomputed.append(res["overall_score"])
+    t_precomputed = time.perf_counter() - t1
+
+    assert scores_unoptimized == scores_precomputed, "Scores must be identical between optimized and unoptimized paths"
+    assert t_precomputed < t_unoptimized, f"Expected precomputed time ({t_precomputed:.4f}s) < unoptimized time ({t_unoptimized:.4f}s)"
+

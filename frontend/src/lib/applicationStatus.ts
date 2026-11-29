@@ -5,7 +5,8 @@ export type ApplicationStatus =
   | "interviewing"
   | "offered"
   | "hired"
-  | "rejected";
+  | "rejected"
+  | "withdrawn";
 
 export const APPLICATION_STATUS_LABELS: Record<ApplicationStatus, string> = {
   new: "Applied",
@@ -15,6 +16,7 @@ export const APPLICATION_STATUS_LABELS: Record<ApplicationStatus, string> = {
   offered: "Offered",
   hired: "Hired",
   rejected: "Rejected",
+  withdrawn: "Withdrawn",
 };
 
 export const NEXT_APPLICATION_STATUS: Partial<Record<ApplicationStatus, ApplicationStatus>> = {
@@ -43,6 +45,7 @@ export const ALLOWED_APPLICATION_TRANSITIONS: Record<ApplicationStatus, Applicat
   offered: ["hired", "rejected"],
   hired: [],
   rejected: [],
+  withdrawn: [],
 };
 
 export function normalizeApplicationStatus(status: string | null | undefined): ApplicationStatus | null {

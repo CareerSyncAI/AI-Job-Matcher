@@ -57,6 +57,7 @@ const STAGES = [
   { key: "offered", title: "Offered", color: "border-violet-500 text-violet-400" },
   { key: "hired", title: "Hired", color: "border-emerald-500 text-emerald-400" },
   { key: "rejected", title: "Rejected", color: "border-rose-500 text-rose-400" },
+  { key: "withdrawn", title: "Withdrawn", color: "border-slate-500 text-slate-400" },
 ] as const;
 
 export default function RecruiterPipelinePage() {
