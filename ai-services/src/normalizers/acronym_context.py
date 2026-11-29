@@ -12,10 +12,9 @@ def _context_pattern(cue: str) -> str:
     return prefix + re.escape(cue) + ("s?" if cue == "invoice" else "") + suffix
 
 
-ACRONYM_CONTEXT = {
+AMBIGUOUS_CONTEXT = {
     alias: re.compile("|".join(_context_pattern(cue) for cue in rule["contexts"]), re.IGNORECASE)
     for alias, rule in AMBIGUOUS_SKILLS.items()
-    if len(alias) <= 3
 }
 _UNRELATED_EXPANSIONS = {
     "ap": re.compile(r"\s+(?:physics|chemistry|biology|calculus|statistics|history|english|psychology|exam|course)\b", re.IGNORECASE),
@@ -24,7 +23,7 @@ _UNRELATED_EXPANSIONS = {
 PROSE_BOUNDARY = re.compile(r"[;\n]+|(?<=[.!?])\s+|(?<=\s)(?:but|however|whereas|although)(?=\s)", re.IGNORECASE)
 
 
-def acronym_in_context(alias: str, clause: str, end: int) -> bool:
-    """Resolve an acronym using nearby domain cues and known incompatible senses."""
+def skill_in_context(alias: str, clause: str, end: int) -> bool:
+    """Resolve an ambiguous skill using cues in the same clause."""
     unrelated = _UNRELATED_EXPANSIONS.get(alias)
-    return not (unrelated and unrelated.match(clause, end)) and bool(ACRONYM_CONTEXT[alias].search(clause))
+    return not (unrelated and unrelated.match(clause, end)) and bool(AMBIGUOUS_CONTEXT[alias].search(clause))

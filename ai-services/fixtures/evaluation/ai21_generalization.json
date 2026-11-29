@@ -1,0 +1,232 @@
+[
+  {
+    "id": "facilities",
+    "job": {
+      "title": "Building Systems Technician",
+      "description": "Maintain air handling and inspect equipment in commercial properties.",
+      "required_skills": [
+        "Apache Airflow"
+      ]
+    },
+    "cases": [
+      {
+        "id": "duct",
+        "resume": "Professional Experience\nBalanced airflow and adjusted dampers in three hospital ventilation units.",
+        "extract": false,
+        "evidence": "not_detected"
+      },
+      {
+        "id": "messaging",
+        "resume": "Professional Experience\nConfigured Apache Airflow to schedule building-sensor ingestion.",
+        "extract": true,
+        "evidence": "supported"
+      },
+      {
+        "id": "outreach",
+        "resume": "Professional Experience\nOrganized tenant newsletters and property tours.",
+        "extract": false,
+        "evidence": "not_detected"
+      }
+    ],
+    "topical": [
+      [
+        "duct",
+        "outreach"
+      ],
+      [
+        "messaging",
+        "outreach"
+      ]
+    ],
+    "qualification": [
+      [
+        "messaging",
+        "duct"
+      ]
+    ]
+  },
+  {
+    "id": "research",
+    "job": {
+      "title": "Market Research Associate",
+      "description": "Evaluate consumer behavior and report findings from campaign experiments.",
+      "required_skills": [
+        "Search Engine Marketing"
+      ]
+    },
+    "cases": [
+      {
+        "id": "microscope",
+        "resume": "Professional Experience\nUsed SEM to image coatings. Reviewed digital marketing campaign performance.",
+        "extract": false,
+        "evidence": "not_detected"
+      },
+      {
+        "id": "campaign",
+        "resume": "Professional Experience\nManaged SEM campaigns in Google Ads and compared click-through rates.",
+        "extract": true,
+        "evidence": "supported"
+      },
+      {
+        "id": "survey",
+        "resume": "Professional Experience\nCompared shopper responses to in-store price changes and summarized the findings.",
+        "extract": false,
+        "evidence": "not_detected"
+      }
+    ],
+    "topical": [
+      [
+        "campaign",
+        "microscope"
+      ],
+      [
+        "survey",
+        "microscope"
+      ]
+    ],
+    "qualification": [
+      [
+        "campaign",
+        "microscope"
+      ]
+    ]
+  },
+  {
+    "id": "quality",
+    "job": {
+      "title": "Supplier Quality Analyst",
+      "description": "Investigate manufacturing defects and maintain supplier quality records.",
+      "required_skills": [
+        "Auditing"
+      ]
+    },
+    "cases": [
+      {
+        "id": "proposal",
+        "resume": "Professional Experience\nWould implement auditing once the quality contract is approved.",
+        "extract": true,
+        "evidence": "insufficient_information"
+      },
+      {
+        "id": "plant",
+        "resume": "Professional Experience\nLed auditing of supplier records and reconciled defect reports.",
+        "extract": true,
+        "evidence": "supported"
+      },
+      {
+        "id": "workshop",
+        "resume": "Professional Experience\nBuilt a jig for measuring part tolerances on a production line.",
+        "extract": false,
+        "evidence": "not_detected"
+      }
+    ],
+    "topical": [
+      [
+        "plant",
+        "workshop"
+      ],
+      [
+        "workshop",
+        "proposal"
+      ]
+    ],
+    "qualification": [
+      [
+        "plant",
+        "proposal"
+      ]
+    ]
+  },
+  {
+    "id": "procurement",
+    "job": {
+      "title": "Procurement Operations Clerk",
+      "description": "Review supplier bills and reconcile outstanding invoices.",
+      "required_skills": [
+        "Accounts Payable"
+      ]
+    },
+    "cases": [
+      {
+        "id": "class",
+        "resume": "Professional Experience\nBuilt AP Statistics exercises. Reconciled supplier invoices in a separate role.",
+        "extract": false,
+        "evidence": "not_detected"
+      },
+      {
+        "id": "invoice",
+        "resume": "Professional Experience\nManaged AP invoices and resolved duplicate supplier bills.",
+        "extract": true,
+        "evidence": "supported"
+      },
+      {
+        "id": "stock",
+        "resume": "Professional Experience\nVerified incoming stock and updated the warehouse inventory.",
+        "extract": false,
+        "evidence": "not_detected"
+      }
+    ],
+    "topical": [
+      [
+        "invoice",
+        "stock"
+      ],
+      [
+        "class",
+        "stock"
+      ]
+    ],
+    "qualification": [
+      [
+        "invoice",
+        "class"
+      ]
+    ]
+  },
+  {
+    "id": "training",
+    "job": {
+      "title": "Workforce Learning Analyst",
+      "description": "Evaluate training participation and identify employees at risk of dropping out.",
+      "required_skills": [
+        "Machine Learning"
+      ]
+    },
+    "cases": [
+      {
+        "id": "model",
+        "resume": "Professional Experience\nBuilt machine learning models to predict course dropout from attendance signals.",
+        "extract": true,
+        "evidence": "supported"
+      },
+      {
+        "id": "idea",
+        "resume": "Professional Experience\nCould implement machine learning for training attendance without changing the portal.",
+        "extract": true,
+        "evidence": "insufficient_information"
+      },
+      {
+        "id": "manual",
+        "resume": "Professional Experience\nInterviewed participants and compared attendance across instructor-led courses.",
+        "extract": false,
+        "evidence": "not_detected"
+      }
+    ],
+    "topical": [
+      [
+        "model",
+        "idea"
+      ],
+      [
+        "manual",
+        "idea"
+      ]
+    ],
+    "qualification": [
+      [
+        "model",
+        "idea"
+      ]
+    ]
+  }
+]
