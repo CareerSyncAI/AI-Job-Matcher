@@ -96,6 +96,7 @@ export default function ResumePage() {
   const [isLoadingResume, setIsLoadingResume] = useState(true);
   const [resumeListError, setResumeListError] = useState<string | null>(null);
   const [resumesList, setResumesList] = useState<ResumeRecordSummary[]>([]);
+  const [deletingResumeId, setDeletingResumeId] = useState<string | null>(null);
 
   // Backend-Driven Analysis Pipeline State (managed by ResumeStudioLifecycleController)
   const [lifecycle, setLifecycle] = useState<ResumeStudioLifecycleSnapshot>({
@@ -133,11 +134,53 @@ export default function ResumePage() {
     void controllerRef.current?.recoverLatestStatus();
   }, []);
 
-  const handleSelectResume = useCallback(async (record: ResumeRecordSummary) => {
-    setStatusMsg(null);
-    setActiveResumeId(record.id);
-    await controllerRef.current?.applyResumeRecord(record);
-  }, []);
+  const handleSelectResume = useCallback(
+    async (record: ResumeRecordSummary) => {
+      setStatusMsg(null);
+      setActiveResumeId(record.id);
+      await controllerRef.current?.applyResumeRecord(record);
+    },
+    []
+  );
+
+  const handleDeleteResume = useCallback(
+    async (resumeId: string) => {
+      if (
+        typeof window !== "undefined" &&
+        !window.confirm("Are you sure you want to delete this resume? This action cannot be undone.")
+      ) {
+        return;
+      }
+      setDeletingResumeId(resumeId);
+      setStatusMsg(null);
+      try {
+        await api.delete(`/resumes/${resumeId}`);
+        const remaining = resumesList.filter((r) => r.id !== resumeId);
+        setResumesList(remaining);
+        setStatusMsg({
+          type: "success",
+          text: "Resume deleted successfully.",
+        });
+
+        if (uploadedResumeId === resumeId) {
+          const nextActive = resolveActiveResume(remaining, user?.id);
+          await controllerRef.current?.applyResumeRecord(nextActive);
+        }
+      } catch (err: unknown) {
+        const errorMsg = getApiErrorMessage(
+          err,
+          "Failed to delete resume. Resumes associated with submitted job applications or active processing cannot be deleted."
+        );
+        setStatusMsg({
+          type: "error",
+          text: errorMsg,
+        });
+      } finally {
+        setDeletingResumeId(null);
+      }
+    },
+    [resumesList, uploadedResumeId, user]
+  );
 
   const fetchActiveResume = useCallback(async () => {
     setIsLoadingResume(true);
@@ -149,10 +192,10 @@ export default function ResumePage() {
       setResumesList(list);
 
       if (list.length > 0) {
-        const preferred = resolveActiveResume(list);
+        const preferred = resolveActiveResume(list, user?.id);
         await controllerRef.current?.applyResumeRecord(preferred);
       } else if (Array.isArray(res.data)) {
-        resolveActiveResume([]);
+        resolveActiveResume([], user?.id);
         await controllerRef.current?.applyResumeRecord(null);
       } else {
         await controllerRef.current?.applyResumeRecord(null);
@@ -171,7 +214,7 @@ export default function ResumePage() {
     } finally {
       setIsLoadingResume(false);
     }
-  }, []);
+  }, [user]);
 
   useEffect(() => {
     const controller = new ResumeStudioLifecycleController({
@@ -246,9 +289,10 @@ export default function ResumePage() {
         setResumesList(list);
 
         if (list.length > 0) {
-          const preferred = list.find((r) => r.processing_status === "completed") || list[0];
+          const preferred = resolveActiveResume(list);
           await controller.applyResumeRecord(preferred);
         } else if (Array.isArray(res.data)) {
+          resolveActiveResume([]);
           await controller.applyResumeRecord(null);
         } else {
           await controller.applyResumeRecord(null);
@@ -495,7 +539,7 @@ export default function ResumePage() {
         )}
 
         {/* Multiple Resumes Archive & Active Selection */}
-        {resumesList.length > 1 && (
+        {resumesList.length > 0 && (
           <div
             className={`p-5 rounded-2xl border space-y-3 ${
               isDark ? "bg-slate-900/60 border-slate-800" : "bg-white border-slate-200 shadow-xs"
@@ -505,7 +549,7 @@ export default function ResumePage() {
               <div>
                 <h3 className="text-sm font-bold">Uploaded Resumes Archive</h3>
                 <p className={`text-xs ${isDark ? "text-slate-400" : "text-slate-600"}`}>
-                  You have {resumesList.length} resumes on file. Choose which resume is active for ATS analysis and applications.
+                  You have {resumesList.length} resume{resumesList.length > 1 ? "s" : ""} on file. Choose which resume is active for ATS analysis and applications, or manage documents.
                 </p>
               </div>
               <button
@@ -557,15 +601,34 @@ export default function ResumePage() {
                       <p className="text-[10px] text-slate-500">Uploaded: {uploadDate}</p>
                     </div>
 
-                    {!isActive && (
+                    <div className="flex items-center gap-2 mt-2">
+                      {!isActive && (
+                        <button
+                          type="button"
+                          onClick={() => void handleSelectResume(r)}
+                          className="flex-1 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 transition cursor-pointer"
+                        >
+                          Set as Active
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() => void handleSelectResume(r)}
-                        className="w-full mt-2 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 transition cursor-pointer"
+                        onClick={() => void handleDeleteResume(r.id)}
+                        disabled={deletingResumeId === r.id || r.processing_status === "processing"}
+                        aria-label={`Delete resume #${resumesList.length - idx}`}
+                        className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                          isActive ? "w-full" : ""
+                        } ${
+                          isDark
+                            ? "bg-rose-500/10 text-rose-400 hover:bg-rose-500/20 border border-rose-500/20"
+                            : "bg-rose-50 text-rose-600 hover:bg-rose-100 border border-rose-200"
+                        } ${
+                          deletingResumeId === r.id ? "opacity-50 cursor-not-allowed" : ""
+                        }`}
                       >
-                        Set as Active
+                        {deletingResumeId === r.id ? "Deleting..." : "Delete"}
                       </button>
-                    )}
+                    </div>
                   </div>
                 );
               })}

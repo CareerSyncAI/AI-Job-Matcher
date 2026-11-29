@@ -89,6 +89,33 @@ export interface APIErrorDetails {
 }
 
 /**
+ * Extracts structured error information adhering to the backend envelope:
+ * { "error": { "code", "message", "request_id" } }
+ */
+export function getApiErrorDetails(error: unknown, fallbackMessage = "An unexpected error occurred."): APIErrorDetails {
+  const message = getApiErrorMessage(error, fallbackMessage);
+  const axiosError = error as {
+    response?: {
+      status?: number;
+      data?: {
+        error?: {
+          code?: string;
+          message?: string;
+          request_id?: string | null;
+        };
+      };
+    };
+  };
+  const errObj = axiosError?.response?.data?.error;
+  return {
+    code: typeof errObj === "object" && errObj ? errObj.code : undefined,
+    message,
+    requestId: typeof errObj === "object" && errObj ? errObj.request_id : null,
+    statusCode: axiosError?.response?.status,
+  };
+}
+
+/**
  * Extracts a user-friendly error message from any backend API error response.
  * Handles the backend format: { "error": { "code", "message", "details", "request_id" } }
  * as well as legacy FastAPI { "detail": ... }, validation error arrays, and standard Error instances.

@@ -10,7 +10,7 @@ import React, {
 } from "react";
 import axios from "axios";
 import api, { API_BASE_URL, setAccessToken } from "@/lib/api";
-import { setActiveResumeId } from "@/lib/activeResume";
+import { clearActiveResumeOnLogout, setActiveResumeId } from "@/lib/activeResume";
 
 export type UserRole = "candidate" | "recruiter" | "admin";
 
@@ -87,6 +87,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
       } catch {
         if (!cancelled) {
           setAccessToken(null);
+          clearActiveResumeOnLogout();
           setUser(null);
         }
       } finally {
@@ -170,6 +171,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     } finally {
       setAccessToken(null);
       setActiveResumeId(null);
+      clearActiveResumeOnLogout();
       setUser(null);
     }
   }, []);

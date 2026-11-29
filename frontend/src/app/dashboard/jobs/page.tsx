@@ -1,10 +1,11 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import Link from "next/link";
 import api, { getApiErrorMessage } from "@/lib/api";
 import { useTheme } from "@/lib/theme";
-import { resolveActiveResume, onActiveResumeChange } from "@/lib/activeResume";
+import { useAuth } from "@/lib/auth";
+import { resolveActiveResume, onActiveResumeChange, setActiveResumeId } from "@/lib/activeResume";
 import {
   IconSearch,
   IconTarget,
@@ -51,6 +52,7 @@ export interface JobItem {
 
 interface ResumeRecord {
   id: string;
+  original_filename?: string;
   mime_type: string;
   byte_size: number;
   processing_status: string;
@@ -61,6 +63,8 @@ const PAGE_SIZE = 12;
 
 export default function JobsPage() {
   const { isDark } = useTheme();
+  const { user } = useAuth();
+  const lastRequestedResumeIdRef = useRef<string | null>(null);
 
   const [jobs, setJobs] = useState<JobItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -150,11 +154,15 @@ export default function JobsPage() {
 
   // Sync active resume selection across tabs/components
   useEffect(() => {
-    if (resumesList.length === 0) return;
-    return onActiveResumeChange(() => {
-      setActiveResume(resolveActiveResume(resumesList));
+    return onActiveResumeChange((newResumeId) => {
+      if (resumesList.length === 0) return;
+      const nextActive = resolveActiveResume(resumesList, user?.id);
+      setActiveResume(nextActive);
+      if (!nextActive || nextActive.id !== newResumeId) {
+        setRecommendedJobs([]);
+      }
     });
-  }, [resumesList]);
+  }, [resumesList, user?.id]);
 
   // Fetch server-side open jobs whenever page, debounced search, or arrangement filter changes
   useEffect(() => {
@@ -256,8 +264,11 @@ export default function JobsPage() {
 
       if (resumesRes.status === "fulfilled" && Array.isArray(resumesRes.value.data) && resumesRes.value.data.length > 0) {
         const resumeList = resumesRes.value.data as ResumeRecord[];
-        const latest = resumeList.find((r) => r.processing_status === "completed") || resumeList[0];
-        setActiveResume(latest);
+        setResumesList(resumeList);
+        setActiveResume(resolveActiveResume(resumeList));
+      } else {
+        setResumesList([]);
+        setActiveResume(resolveActiveResume([]));
       }
       setHasCheckedResume(true);
     } catch {
@@ -271,13 +282,16 @@ export default function JobsPage() {
   // Fetch candidate recommendations when recommended tab is active
   useEffect(() => {
     if (activeTab !== "recommended") return;
-    if (hasCheckedResume && (!activeResume || activeResume.processing_status !== "completed")) {
-      return;
-    }
     let isMounted = true;
     const controller = new AbortController();
+    const reqResumeId = activeResume?.id || null;
+    lastRequestedResumeIdRef.current = reqResumeId;
 
     const fetchRecommendations = async () => {
+      if (hasCheckedResume && (!activeResume || activeResume.processing_status !== "completed")) {
+        setRecommendedJobs([]);
+        return;
+      }
       setRecommendedLoading(true);
       setRecommendedError(null);
       try {
@@ -287,6 +301,7 @@ export default function JobsPage() {
         });
 
         if (!isMounted || controller.signal.aborted) return;
+        if (lastRequestedResumeIdRef.current !== reqResumeId) return;
 
         if (Array.isArray(res.data)) {
           setRecommendedJobs(res.data);
@@ -295,6 +310,7 @@ export default function JobsPage() {
         }
       } catch (err: unknown) {
         if (controller.signal.aborted) return;
+        if (lastRequestedResumeIdRef.current !== reqResumeId) return;
         console.warn("Error fetching recommendations:", err);
         if (isMounted) {
           setRecommendedError(
@@ -305,7 +321,7 @@ export default function JobsPage() {
           );
         }
       } finally {
-        if (isMounted && !controller.signal.aborted) {
+        if (isMounted && !controller.signal.aborted && lastRequestedResumeIdRef.current === reqResumeId) {
           setRecommendedLoading(false);
         }
       }
@@ -325,18 +341,22 @@ export default function JobsPage() {
       setRecommendedError(null);
       return;
     }
+    const reqResumeId = activeResume?.id || null;
+    lastRequestedResumeIdRef.current = reqResumeId;
     setRecommendedLoading(true);
     setRecommendedError(null);
     try {
       const res = await api.get("/jobs/recommendations", {
         params: activeResume?.id ? { limit: 20, resume_id: activeResume.id } : { limit: 20 },
       });
+      if (lastRequestedResumeIdRef.current !== reqResumeId) return;
       if (Array.isArray(res.data)) {
         setRecommendedJobs(res.data);
       } else {
         setRecommendedJobs([]);
       }
     } catch (err: unknown) {
+      if (lastRequestedResumeIdRef.current !== reqResumeId) return;
       setRecommendedError(
         getApiErrorMessage(
           err,
@@ -344,7 +364,9 @@ export default function JobsPage() {
         )
       );
     } finally {
-      setRecommendedLoading(false);
+      if (lastRequestedResumeIdRef.current === reqResumeId) {
+        setRecommendedLoading(false);
+      }
     }
   };
 
@@ -1023,18 +1045,55 @@ export default function JobsPage() {
                 <IconAlertTriangle size={22} />
               </div>
               <div className="space-y-1">
-                <p className="text-base font-bold text-slate-200">No Processed Resume on File</p>
+                <p className="text-base font-bold text-slate-200">
+                  {!activeResume
+                    ? "No Resume on File"
+                    : activeResume.processing_status === "needs_attention"
+                    ? "Selected Resume Requires Attention"
+                    : "Selected Resume Under Analysis"}
+                </p>
                 <p className="text-xs text-slate-400 max-w-md mx-auto">
-                  Personalized job recommendations are generated by analyzing your skills and experience against verified requisitions. Upload and analyze your CV in AI Resume Studio to activate recommendations.
+                  {!activeResume
+                    ? "Personalized job recommendations are generated by analyzing your skills and experience against verified requisitions. Upload and analyze your CV in AI Resume Studio to activate recommendations."
+                    : activeResume.processing_status === "needs_attention"
+                    ? "Your selected resume could not be fully analyzed. Please visit AI Resume Studio to inspect or re-upload your resume."
+                    : `Your selected resume is currently being analyzed (${activeResume.processing_status}). Recommendations will become available automatically once analysis completes.`}
                 </p>
               </div>
-              <Link
-                href="/dashboard/resume"
-                className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#059669] hover:bg-[#047857] text-white text-xs font-semibold rounded-xl transition shadow-md"
-              >
-                <IconDocument size={14} />
-                Open AI Resume Studio →
-              </Link>
+
+              {(() => {
+                const otherCompleted = resumesList.find(
+                  (r) => r.processing_status === "completed" && r.id !== activeResume?.id
+                );
+                if (otherCompleted) {
+                  return (
+                    <div className="pt-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveResumeId(otherCompleted.id, user?.id);
+                          setActiveResume(otherCompleted);
+                        }}
+                        className="inline-flex items-center gap-2 px-4 py-2 bg-slate-800 hover:bg-slate-700 text-emerald-400 text-xs font-semibold rounded-xl border border-emerald-500/30 transition cursor-pointer"
+                      >
+                        <IconCheckCircle size={14} />
+                        Switch to completed resume ({otherCompleted.original_filename || "Resume"}) →
+                      </button>
+                    </div>
+                  );
+                }
+                return null;
+              })()}
+
+              <div>
+                <Link
+                  href="/dashboard/resume"
+                  className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#059669] hover:bg-[#047857] text-white text-xs font-semibold rounded-xl transition shadow-md"
+                >
+                  <IconDocument size={14} />
+                  Open AI Resume Studio →
+                </Link>
+              </div>
             </div>
           ) : recommendedJobs.length === 0 ? (
             <div className="p-12 text-center text-slate-400 rounded-2xl bg-slate-900/60 border border-slate-800 space-y-4">

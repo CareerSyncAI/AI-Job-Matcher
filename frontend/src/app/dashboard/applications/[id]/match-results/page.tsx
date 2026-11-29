@@ -7,6 +7,7 @@ import api, { getApiErrorMessage } from "@/lib/api";
 import { useTheme } from "@/lib/theme";
 import { getApplicationStatusLabel } from "@/lib/applicationStatus";
 import { ProtectedRoute } from "@/components/ProtectedRoute";
+import { evaluateQualificationCoverage } from "@/lib/qualificationPresentation";
 import { MatchScoreGauge, getMatchScoreTier } from "@/components/MatchScoreGauge";
 import { SkeletonCard } from "@/components/SkeletonLoader";
 import {
@@ -177,25 +178,18 @@ export default function CandidateMatchResultsPage() {
     return map;
   }, [skillEvidenceList]);
 
+  // Comprehensive qualification coverage calculation ensuring truthful presentation
+  const qualificationCoverage = useMemo(
+    () => evaluateQualificationCoverage(data),
+    [data]
+  );
+
   // Skill calculations for presentation
   const matchedCount = matchedSkillsList.length;
   const transferableCount = transferableSkillsList.length;
   const missingCount = missingSkillsList.length;
-  const totalDirectRequirements = matchedCount + missingCount;
-  const totalSkillsEncountered = matchedCount + transferableCount + missingCount;
-
-  // Separate required vs preferred missing skills
-  const missingRequiredSkills = useMemo(() => {
-    return missingSkillsList.filter(
-      (s) => skillRequirementMap.get(s.toLowerCase())?.required === true
-    );
-  }, [missingSkillsList, skillRequirementMap]);
-
-  const missingPreferredSkills = useMemo(() => {
-    return missingSkillsList.filter(
-      (s) => skillRequirementMap.get(s.toLowerCase())?.required === false
-    );
-  }, [missingSkillsList, skillRequirementMap]);
+  const totalDirectRequirements = qualificationCoverage.totalDirectRequirements;
+  const totalSkillsEncountered = qualificationCoverage.totalSkillsEncountered;
 
   // Filtered evidence list
   const filteredEvidence = useMemo(() => {
@@ -282,28 +276,44 @@ export default function CandidateMatchResultsPage() {
       }
     }
 
-    // 5. Missing skills split into Required vs Preferred
-    if (missingRequiredSkills.length > 0) {
+    // 5. Missing skills split into Required vs Preferred and Transferable
+    if (qualificationCoverage.requiredSkillsMissing.length > 0) {
       weak.push({
-        title: `${missingRequiredSkills.length} Required Skill Gap${missingRequiredSkills.length > 1 ? "s" : ""}`,
-        detail: `Mandatory skills not detected in current resume: ${missingRequiredSkills.slice(0, 4).join(", ")}${missingRequiredSkills.length > 4 ? ` (+${missingRequiredSkills.length - 4} more)` : ""}. If experienced in these, add them to your resume.`,
+        title: `${qualificationCoverage.requiredSkillsMissing.length} Required Skill Gap${qualificationCoverage.requiredSkillsMissing.length > 1 ? "s" : ""}`,
+        detail: `Mandatory skills not detected in current resume: ${qualificationCoverage.requiredSkillsMissing.slice(0, 4).join(", ")}${qualificationCoverage.requiredSkillsMissing.length > 4 ? ` (+${qualificationCoverage.requiredSkillsMissing.length - 4} more)` : ""}. If experienced in these, add verified accomplishment bullets to your resume.`,
         badge: "Mandatory Requirement",
       });
     }
 
-    if (missingPreferredSkills.length > 0) {
+    if (qualificationCoverage.requiredSkillsTransferable.length > 0) {
       weak.push({
-        title: `${missingPreferredSkills.length} Preferred Skill${missingPreferredSkills.length > 1 ? "s" : ""} (Growth Opportunity)`,
-        detail: `Optional nice-to-have capabilities not detected: ${missingPreferredSkills.slice(0, 4).join(", ")}${missingPreferredSkills.length > 4 ? ` (+${missingPreferredSkills.length - 4} more)` : ""}. Missing preferred skills do not disqualify you from consideration.`,
+        title: `${qualificationCoverage.requiredSkillsTransferable.length} Mandatory Skill${qualificationCoverage.requiredSkillsTransferable.length > 1 ? "s" : ""} via Transferable Evidence`,
+        detail: `The role requires ${qualificationCoverage.requiredSkillsTransferable.slice(0, 3).join(", ")}, which was recognized via adjacent capabilities rather than direct experience. Direct documentation of these mandatory skills is recommended.`,
+        badge: "Transferable Only",
+      });
+    }
+
+    if (qualificationCoverage.preferredSkillsMissing.length > 0) {
+      weak.push({
+        title: `${qualificationCoverage.preferredSkillsMissing.length} Preferred Skill${qualificationCoverage.preferredSkillsMissing.length > 1 ? "s" : ""} (Growth Opportunity)`,
+        detail: `Optional nice-to-have capabilities not detected: ${qualificationCoverage.preferredSkillsMissing.slice(0, 4).join(", ")}${qualificationCoverage.preferredSkillsMissing.length > 4 ? ` (+${qualificationCoverage.preferredSkillsMissing.length - 4} more)` : ""}. Missing preferred skills do not disqualify you from consideration.`,
         badge: "Preferred Area",
       });
     }
 
-    if (missingCount > 0 && missingRequiredSkills.length === 0 && missingPreferredSkills.length === 0) {
+    if (qualificationCoverage.unspecifiedMissingSkills.length > 0) {
       weak.push({
-        title: `${missingCount} Skill Gap${missingCount > 1 ? "s" : ""} (Not Detected)`,
-        detail: `Requisition skills not detected in candidate evidence: ${missingSkillsList.slice(0, 4).join(", ")}${missingCount > 4 ? ` (+${missingCount - 4} more)` : ""}.`,
-        badge: "Skill Gap",
+        title: `${qualificationCoverage.unspecifiedMissingSkills.length} Unverified Requirement${qualificationCoverage.unspecifiedMissingSkills.length > 1 ? "s" : ""}`,
+        detail: `Requisition skills without explicit priority metadata not detected in candidate evidence: ${qualificationCoverage.unspecifiedMissingSkills.slice(0, 4).join(", ")}.`,
+        badge: "Unverified Priority",
+      });
+    }
+
+    if (qualificationCoverage.requiredSkillsIncomplete.length > 0) {
+      weak.push({
+        title: `${qualificationCoverage.requiredSkillsIncomplete.length} Mandatory Requirement${qualificationCoverage.requiredSkillsIncomplete.length > 1 ? "s" : ""} Incomplete Evidence`,
+        detail: `Evidence for mandatory skill(s) ${qualificationCoverage.requiredSkillsIncomplete.slice(0, 3).join(", ")} was unprovided or could not be verified.`,
+        badge: "Incomplete Evidence",
       });
     }
 
@@ -321,13 +331,10 @@ export default function CandidateMatchResultsPage() {
     data,
     matchedCount,
     transferableCount,
-    missingCount,
     matchedSkillsList,
-    missingSkillsList,
     transferableSkillsList,
     recommendationsList,
-    missingRequiredSkills,
-    missingPreferredSkills,
+    qualificationCoverage,
   ]);
 
   return (
@@ -669,15 +676,15 @@ export default function CandidateMatchResultsPage() {
                   </div>
                 </div>
 
-                {/* Metric 4: Missing Skills Gap */}
+                {/* Metric 4: Required Qualifications Coverage */}
                 <div className={`p-3 rounded-xl border ${isDark ? "bg-slate-950/60 border-slate-800/80" : "bg-slate-50 border-slate-200/80"}`}>
                   <span className="text-slate-400 text-[11px] block font-medium">Required Gaps</span>
                   <div className="flex items-baseline gap-1 mt-0.5">
-                    <span className={`text-base font-bold font-mono ${missingRequiredSkills.length === 0 ? "text-emerald-500" : "text-rose-400"}`}>
-                      {missingRequiredSkills.length}
+                    <span className={`text-base font-bold font-mono ${qualificationCoverage.metricColorClass}`}>
+                      {qualificationCoverage.metricGapsCount}
                     </span>
                     <span className="text-slate-400 text-xs">
-                      {missingRequiredSkills.length === 0 ? "All met" : "mandatory"}
+                      {qualificationCoverage.metricGapsLabel}
                     </span>
                   </div>
                 </div>
@@ -1062,7 +1069,11 @@ export default function CandidateMatchResultsPage() {
                   }`}>
                     <span>Target for Profile Optimization</span>
                     <span className="font-mono text-[10px]">
-                      {missingRequiredSkills.length > 0 ? "High Priority" : "Preferred Only"}
+                      {qualificationCoverage.hasMandatoryGaps
+                        ? "High Priority (Mandatory)"
+                        : qualificationCoverage.hasTransferableOnly
+                        ? "Medium Priority (Transferable)"
+                        : "Preferred Only"}
                     </span>
                   </div>
                 </div>
