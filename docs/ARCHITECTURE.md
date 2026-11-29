@@ -35,7 +35,7 @@ Job Requisition ──► Requirements & Weights ──► Candidate Profile ─
                                                                 (10MB, PDF/DOCX, SHA-256)
                                                                            ▼
 Application (Bridge) ──► EvaluationRun (Fingerprinted) ──► Immutable MatchResult (Snapshot)
-                                                                ├── CoverageTier (1 to 4)
+                                                                ├── Required-skill coverage tier
                                                                 ├── Weighted Fit Score (0-100)
                                                                 ├── Verbatim Evidence Claims (Offsets)
                                                                 └── Audit Event Logged
@@ -45,10 +45,11 @@ Application (Bridge) ──► EvaluationRun (Fingerprinted) ──► Immutable
 
 1. A candidate uploads a PDF or DOCX to private storage, selects the active resume and starts an analysis run. The backend reuses extracted text when available or extracts the document text, runs the deterministic ATS analyzer, and stores a result or failure status. The UI polls the analysis run and displays its result for the selected resume.
 2. Candidate job recommendations use the active resume. A submitted application links a candidate, job and resume. The backend evaluates skill evidence, tenure, education and lexical relevance and stores a point-in-time match snapshot. Recruiter ordering uses required-skill coverage and deterministic scoring. The candidate view exposes the candidate's own application and evidence.
-3. The optional AI-service adapter uses cached CPU MiniLM for diagnostic similarity. The AI service falls back to deterministic TF-cosine if dense inference is unavailable and fallback is enabled. The pgvector table is reserved for future use. Image-only PDFs require a text layer or external OCR.
+3. The optional AI-service adapter uses cached CPU MiniLM for diagnostic similarity. The AI service falls back to deterministic TF-cosine if dense inference is unavailable and fallback is enabled. AI31 qualification notes and component evidence are available in the AI-service response. The backend adapter retains score diagnostics and uses its deterministic evaluator for application ranking. The pgvector table is reserved for future use. Image-only PDFs require a text layer or external OCR.
 
 ### Key domain rules
 - **`Application` as First-Class Bridge:** Connects a candidate to a job. Recruiter uploads create application records under the job tenant without mutating the candidate's personal profile.
+- **Candidate withdrawal** — An eligible application moves to terminal `withdrawn`, with the transition recorded in application history and the audit log. The candidate can inspect it under **Archived**.
 - **`MatchResult` Immutability:** Match results are point-in-time immutable records. Changing job weights, updating a candidate profile, or triggering a batch re-evaluation produces a new `EvaluationRun`; historical evaluations are never overwritten in place.
 - **Evidence grounding** — Text-backed claims retain source excerpts and offsets where available. Missing mentions, transferable evidence and uncertain qualifications require separate interpretation.
 

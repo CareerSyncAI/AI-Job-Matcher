@@ -12,9 +12,15 @@ The Next.js 16 and React 19 frontend uses TypeScript and Tailwind CSS. It calls 
 
 Resume Studio starts a backend analysis run for the selected resume. The backend extracts text, computes heuristic ATS findings and stores the result for the UI to retrieve. Job matching evaluates required and preferred skills, experience, education and lexical similarity. Recruiter ordering uses deterministic required-skill coverage and weighted scoring. MiniLM provides a separate similarity diagnostic for human review. [System and data flow](docs/ARCHITECTURE.md)
 
+## Integration verification
+
+The verified integration commit is `56f2ed613c2721833262fe25b661ba64f313d2f8`. It includes AI31 at `454c1284fe8495efd441d3bfa1d3f8612ecfbeac`. All six jobs passed in GitHub Actions workflow **CI**, run **46253685590**. The run checked out PR #13's generated merge commit `14137497c736fd59b4d19135dfe26a9ba4ce3652`.
+
+The successful jobs were Backend Tests on Ubuntu and Windows, AI Services Tests, Frontend Build & Type Check, PostgreSQL + pgvector Integration & Migrations, and Data Ingestion Tests. The live browser checklist and final main-branch release remain pending. [GitHub Actions run](https://github.com/CareerSyncAI/AI-Job-Matcher/actions/runs/46253685590)
+
 ## Local setup
 
-Use Python 3.11, Node.js 20.9+ with npm, and Docker with the Compose plugin. Run the following steps from the repository root, using a separate terminal for each service. This guide describes the inspected integration checkpoint `a170f77ce1af498f4256f79917e705eeed49a854`.
+Use Python 3.11, Node.js 20.9+ with npm, and Docker with the Compose plugin. Run the following steps from the repository root, using a separate terminal for each service.
 
 ### 1. PostgreSQL and migrations
 
@@ -55,6 +61,8 @@ python -m alembic current
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
+The expected migration head is `0007_add_withdrawn_status`.
+
 ### 3. AI service
 
 ```sh
@@ -90,7 +98,7 @@ Run both journeys in separate browser profiles and record pass or fail per item.
 - [ ] **Candidate upload and analysis** — Open **AI Resume Studio**. Upload a searchable synthetic PDF or DOCX and select **Start AI Analysis**. Verify the run reaches a terminal state and successful results show ATS findings and extracted skills from the uploaded document.
 - [ ] **Resume switching and deletion** — Upload a second distinct document and switch the active resume in the archive. Check the selected analysis and application resume. Delete the unlinked document and confirm the archive and active selection remain usable. After submitting an application, verify deletion of its linked resume is blocked.
 - [ ] **ATS results and recommendations** — Inspect the ATS section findings and recommendations against the selected resume. Open **Job Matches** and check recommendations after analysis. An empty or unavailable state should explain the missing prerequisite or lack of suitable jobs.
-- [ ] **Candidate application and withdrawal** — Apply to both open jobs using an eligible resume. Verify both records in **My Applications**. Withdraw one eligible application and verify its **Withdrawn** status and history.
+- [ ] **Candidate application and withdrawal** — Apply to both open jobs using an eligible resume. Verify both records in **My Applications**. Choose **Withdraw** and confirm on one active application. Refresh the **Archived** view and verify the **Withdrawn** status and history.
 - [ ] **Match results and skill presentation** — Open **View Match Results** for the retained application when evaluation is available. Check the score, evidence and its freshness. Required and preferred labels should agree with the requisition. Missing preferred skills should not reduce displayed required coverage, and transferable or unverified evidence needs a distinct explanation. Candidate views should omit recruiter-only notes and weights.
 - [ ] **Recruiter applicant progression** — Open **Applicant Pipeline** for the retained job. Move the application from Applied to Reviewed (under review) and then Shortlisted. Verify each recorded transition in the candidate's history and check that the withdrawn application remains terminal.
 

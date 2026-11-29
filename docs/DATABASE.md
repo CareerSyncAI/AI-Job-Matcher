@@ -4,6 +4,7 @@
 **ORM / Migration Tooling:** SQLAlchemy 2.0 & Alembic  
 **Vector Extension:** `pgvector` (Extension active in PostgreSQL migrations)  
 **Initial Linear Revision:** `backend/alembic/versions/0001_initial_schema.py`  
+**Verified Integration Head:** `0007_add_withdrawn_status`
 
 ---
 
@@ -12,6 +13,8 @@
 CareerSync AI enforces a relational-first, transactional architecture. Candidate evaluations, resume ownership, application lifecycles, and audit logs are governed by foreign key constraints, unique indexes, and cascade protections.
 
 Use the PostgreSQL 16 Compose service or a dedicated PostgreSQL database with pgvector available on the server. Revision `0001_initial_schema` enables `vector`. Apply the migration chain from `backend/` with `python -m alembic upgrade head` using the same `CAREERSYNC_DATABASE_URL` as the application. See the [local setup](../README.md#local-setup) for database health, configuration and safe demo initialization. SQLite is a disposable development option outside this PostgreSQL migration workflow.
+
+Revision `0007_add_withdrawn_status` adds `withdrawn` to the PostgreSQL `application_status` enum. Its downgrade is blocked while any applications have that status. The migration leaves the enum value available on PostgreSQL after a permitted downgrade.
 
 ---
 

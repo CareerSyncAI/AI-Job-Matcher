@@ -4,7 +4,7 @@ Welcome to the documentation repository for **CareerSync AI**. This documentatio
 
 ---
 
-For the submission build, start with the [local setup](../README.md#local-setup) and [manual smoke checklist](../README.md#submission-demo-and-manual-smoke-checklist). The audit evidence below describes earlier checkpoints.
+For the submission build, start with the [local setup](../README.md#local-setup) and [manual smoke checklist](../README.md#submission-demo-and-manual-smoke-checklist). See [integration verification](../README.md#integration-verification) for the six-job CI result. The audit evidence below describes earlier checkpoints.
 
 ## 1. Technical Reference & Specifications
 
