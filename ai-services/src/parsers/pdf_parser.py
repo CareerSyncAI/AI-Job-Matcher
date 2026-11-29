@@ -9,7 +9,12 @@ from __future__ import annotations
 import io
 import os
 import re
+from collections import Counter
 from typing import Any
+
+from src.parsers.section_detector import resolve_section_heading
+
+_COLUMN_GUTTER = re.compile(r"(?<=\S) {6,}(?=\S)")
 
 try:
     import pypdf
@@ -55,6 +60,7 @@ class PDFParser:
         warnings: list[str] = []
         extracted_pages: list[str] = []
         has_images = False
+        engine_used = self.engine
 
         if HAS_PDFPLUMBER and pdfplumber is not None:
             try:
@@ -70,6 +76,8 @@ class PDFParser:
                             has_images = True
                         # Extract text using layout preservation
                         text = page.extract_text(layout=True)
+                        if text:
+                            text = self._order_resume_columns(text)
                         if not text:
                             # Fallback without strict layout
                             text = page.extract_text() or ""
@@ -88,6 +96,7 @@ class PDFParser:
                 raise ValueError("Neither pdfplumber nor pypdf is installed to extract PDF text.")
             try:
                 stream.seek(0)
+                engine_used = "pypdf"
                 reader = pypdf.PdfReader(stream)
                 page_count = len(reader.pages)
                 if page_count > self.max_pages:
@@ -108,16 +117,52 @@ class PDFParser:
 
         is_scanned = bool(len(extracted_pages) > 0 and has_images and not normalized_text.strip())
         if is_scanned:
-            warnings.append("Document appears to be a scanned image-only PDF with no text layer.")
+            warnings.append("This scanned PDF has no extractable text. Upload a searchable PDF or DOCX, or apply OCR before upload.")
+        elif not normalized_text:
+            warnings.append("The PDF has no extractable text. Upload a PDF with selectable text or a DOCX.")
 
         return {
             "text": normalized_text,
             "page_count": len(extracted_pages),
-            "engine_used": self.engine,
+            "engine_used": engine_used,
             "warnings": warnings,
             "char_count": len(normalized_text),
             "is_scanned": is_scanned,
         }
+
+    @staticmethod
+    def _order_resume_columns(text: str) -> str:
+        """Read stable, independently headed columns in the pdfplumber text grid."""
+        lines = [line.rstrip() for line in text.splitlines()]
+        starts = Counter(match.end() for line in lines for match in _COLUMN_GUTTER.finditer(line))
+        if not starts:
+            return text
+        boundary, observations = starts.most_common(1)[0]
+        if observations < 2:
+            return text
+
+        left, right = [], []
+        for line in lines:
+            if len(line) <= boundary:
+                left.append(line)
+                continue
+            # A paragraph crossing the proposed gutter makes page order ambiguous.
+            if line[boundary - 6:boundary].strip():
+                return text
+            left_text, right_text = line[:boundary].rstrip(), line[boundary:].strip()
+            if left_text.strip():
+                left.append(left_text)
+            if right_text:
+                right.append(right_text)
+
+        for column in (left, right):
+            nonempty = [line for line in column if line.strip()]
+            if len(nonempty) < 2 or not any(
+                resolve_section_heading(line.split(":", 1)[0].split("：", 1)[0])
+                for line in nonempty
+            ):
+                return text
+        return "\n".join([*left, "", *right])
 
     def _normalize_text(self, text: str) -> str:
         """Cleans multi-byte quotes, ligatures, and uneven whitespace."""

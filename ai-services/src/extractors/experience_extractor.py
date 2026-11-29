@@ -1,8 +1,4 @@
-"""Experience & Chronological Tenure Extractor for CareerSync AI.
-
-Extracts employment entries, job titles, organizations, date boundaries,
-and calculates realistic non-overlapping tenure duration in months.
-"""
+"""Extract dated employment and merge overlapping professional periods."""
 
 from __future__ import annotations
 
@@ -10,170 +6,141 @@ import re
 from datetime import datetime
 from typing import Any
 
-MONTH_MAP = {
-    "jan": 1, "january": 1, "feb": 2, "february": 2, "mar": 3, "march": 3,
-    "apr": 4, "april": 4, "may": 5, "jun": 6, "june": 6, "jul": 7, "july": 7,
-    "aug": 8, "august": 8, "sep": 9, "september": 9, "oct": 10, "october": 10,
-    "nov": 11, "november": 11, "dec": 12, "december": 12
-}
+from src.parsers.section_detector import resolve_section_heading
 
-# Regex matching date intervals: "Jan 2020 - Present", "2018 - 2022", "06/2019 to 12/2021"
+_MONTHS = "january february march april may june july august september october november december".split()
+_MONTH_MAP = {alias: index for index, month in enumerate(_MONTHS, 1) for alias in (month, month[:3])}
+_MONTH_MAP["sept"] = 9
+_YEAR = r"(?:19|20)\d{2}"
+_MONTH = "|".join(sorted(_MONTH_MAP, key=len, reverse=True))
+_DATE = rf"(?:(?:{_MONTH})\.?[ \t\u00a0]+{_YEAR}|\d{{1,2}}/(?:{_YEAR}|\d{{2}})|{_YEAR})"
 DATE_RANGE_PATTERN = re.compile(
-    r"\b((?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+)?(?:19|20)\d{2}|(?:\d{1,2}/(?:\d{4}|\d{2})))\s*(?:[-–—]|to|until)\s*((?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+)?(?:19|20)\d{2}|(?:\d{1,2}/(?:\d{4}|\d{2}))|present|current|now)\b",
+    rf"(?<![\w/])({_DATE})[ \t\u00a0]*(?:[-–—]|to|until)[ \t\u00a0]*({_DATE}|present|current|now)(?![\w/])",
     re.IGNORECASE,
 )
+_ROLE_SEPARATOR = re.compile(r"(?<=[ \t])(?:at|@|\|)(?=[ \t])|,", re.IGNORECASE)
+_NON_EMPLOYMENT = re.compile(
+    r"^(?:i\s+)?(?:career break|employment gap|sabbatical|parental leave|academic project|personal project|"
+    r"capstone|coursework|planned|upcoming|built|created|developed|deployed|used|worked with|implemented|led)\b",
+    re.IGNORECASE,
+)
+_INTERN = re.compile(r"\b(?:intern|internship|trainee)\b", re.IGNORECASE)
 
-COMMON_ROLE_TITLES = [
-    "software engineer", "senior software engineer", "full stack developer", "frontend developer",
-    "backend developer", "lead engineer", "engineering manager", "systems engineer",
-    "cloud architect", "data engineer", "devops engineer", "ai engineer", "machine learning engineer",
-    "intern", "software development intern", "associate engineer", "principal engineer", "staff engineer"
-]
+
+def _date(value: str, *, latest: bool = False) -> tuple[datetime | None, str]:
+    if re.fullmatch(_YEAR, value):
+        return datetime(int(value), 12 if latest else 1, 1), value
+    if "/" in value:
+        month, year = map(int, value.split("/"))
+        if year < 100:
+            year += 2000 if year < 50 else 1900
+    else:
+        name, raw_year = value.lower().split()
+        month, year = _MONTH_MAP[name.rstrip(".")], int(raw_year)
+    if not 1 <= month <= 12:
+        return None, value
+    return datetime(year, month, 1), f"{year:04d}-{month:02d}"
+
+
+def parse_date_range(match: re.Match[str], as_of: datetime) -> tuple[datetime, datetime, str, str | None] | None:
+    """Return conservative bounds and preserve the reported date precision."""
+    raw_start, raw_end = match.groups()
+    start, start_label = _date(raw_start, latest=True)
+    end, end_label = (as_of, None) if raw_end.casefold() in {"present", "current", "now"} else _date(raw_end)
+    if start is None or end is None or end.year < start.year or end > as_of:
+        return None
+    year_only = len(start_label) == 4 or (end_label is not None and len(end_label) == 4)
+    if start > end and not year_only:
+        return None
+    return start, end, start_label, end_label
+
+
+def elapsed_months(start: datetime, end: datetime) -> int:
+    return (end.year - start.year) * 12 + end.month - start.month
+
+
+def merged_months(intervals: list[tuple[datetime, datetime]], *, minimum: int = 0) -> int:
+    """Count overlapping time once and exclude gaps between separate periods."""
+    merged: list[tuple[datetime, datetime]] = []
+    for start, end in sorted(intervals):
+        if merged and start <= merged[-1][1]:
+            previous_start, previous_end = merged[-1]
+            merged[-1] = (previous_start, max(end, previous_end))
+        else:
+            merged.append((start, end))
+    return sum(max(minimum, elapsed_months(start, end)) for start, end in merged)
+
+
+def _heading(line: str) -> str | None:
+    return resolve_section_heading(re.split(r"[:：]", line, maxsplit=1)[0])
 
 
 class ExperienceExtractor:
-    """Extracts employment history and calculates verified tenure."""
+    """Extract roles and conservatively estimate tenure from dated entries."""
 
-    def extract(self, experience_text: str) -> dict[str, Any]:
-        if not experience_text or not experience_text.strip():
-            return {
-                "entries": [],
-                "total_experience_months": 0,
-                "total_experience_years": 0.0
-            }
-
-        lines = [line.strip() for line in experience_text.splitlines() if line.strip()]
+    def extract(self, experience_text: str, *, require_role_header: bool = False) -> dict[str, Any]:
+        lines = [line.strip() for line in (experience_text or "").splitlines() if line.strip()]
         entries: list[dict[str, Any]] = []
-        date_intervals: list[tuple[datetime, datetime]] = []
+        intervals: list[tuple[datetime, datetime]] = []
+        as_of = datetime.now().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
 
-        in_education = False
-        # Find date range lines and parse surrounding organization and title
-        for idx, line in enumerate(lines):
-            clean_lower = line.strip().lower()
-            if re.match(r"^(?:education|academics|academic background|qualifications)\b", clean_lower):
-                in_education = True
-            elif re.match(r"^(?:work experience|professional experience|experience|employment history)\b", clean_lower):
-                in_education = False
-
-            if in_education:
+        in_experience = True
+        for index, line in enumerate(lines):
+            if heading := _heading(line):
+                in_experience = heading == "experience"
+                continue
+            if not in_experience:
+                continue
+            bullet = line.startswith(("-", "•", "*"))
+            line = line.lstrip("-•* ") if bullet else line
+            match = DATE_RANGE_PATTERN.search(line)
+            if not match or DATE_RANGE_PATTERN.search(line, match.end()):
+                continue
+            prefix, suffix = line[:match.start()], line[match.end():].strip()
+            if suffix.strip(")] ") and (prefix.strip("([ ") or not suffix.startswith(("|", "-", "–", "—"))):
+                continue
+            header = (prefix + suffix).strip(" \t|-–—()[]")
+            if not header and index and not _heading(lines[index - 1]):
+                header = lines[index - 1]
+            cited_header = header.lstrip("-•* ")
+            if not cited_header or _NON_EMPLOYMENT.match(cited_header) or DATE_RANGE_PATTERN.search(cited_header):
+                continue
+            if (require_role_header or bullet or header != cited_header) and not _ROLE_SEPARATOR.search(cited_header):
+                continue
+            if not (dates := parse_date_range(match, as_of)):
                 continue
 
-            match = DATE_RANGE_PATTERN.search(line)
-            if match:
-                raw_start, raw_end = match.group(1), match.group(2)
-                start_dt, end_dt, is_current = self._parse_date_pair(raw_start, raw_end)
+            start, end, start_label, end_label = dates
+            title, *organization = _ROLE_SEPARATOR.split(cited_header, maxsplit=1)
+            is_intern = bool(_INTERN.search(title))
+            imprecise = len(start_label) == 4 or (end_label is not None and len(end_label) == 4)
+            months = max(0 if imprecise else 1, elapsed_months(start, end))
+            if not is_intern and months:
+                intervals.append((start, end))
 
-                if start_dt and end_dt and end_dt >= start_dt:
-                    duration_months = max(1, (end_dt.year - start_dt.year) * 12 + (end_dt.month - start_dt.month))
-                    title, org = self._extract_title_org(lines, idx, match)
-                    highlights = self._extract_highlights(lines, idx + 1)
-                    is_intern = bool(re.search(r"\b(?:intern|internship|trainee)\b", title, re.IGNORECASE))
+            entries.append({
+                "organization": organization[0].strip() if organization else "Organization",
+                "role_title": title.strip(),
+                "start_date": start_label,
+                "end_date": end_label,
+                "is_current": end_label is None,
+                "is_internship": is_intern,
+                "duration_months": months,
+                "highlights": self._extract_highlights(lines, index + 1),
+            })
 
-                    if not is_intern:
-                        date_intervals.append((start_dt, end_dt))
+        total = merged_months(intervals, minimum=1)
+        return {"entries": entries, "total_experience_months": total, "total_experience_years": round(total / 12, 1)}
 
-                    entries.append({
-                        "organization": org,
-                        "role_title": title,
-                        "start_date": start_dt.strftime("%Y-%m"),
-                        "end_date": None if is_current else end_dt.strftime("%Y-%m"),
-                        "is_current": is_current,
-                        "is_internship": is_intern,
-                        "duration_months": duration_months,
-                        "highlights": highlights
-                    })
-
-        total_months = self._calculate_non_overlapping_tenure(date_intervals)
-
-        return {
-            "entries": entries,
-            "total_experience_months": total_months,
-            "total_experience_years": round(total_months / 12.0, 1)
-        }
-
-    def _parse_date_pair(self, start_str: str, end_str: str) -> tuple[datetime | None, datetime | None, bool]:
-        start_dt = self._parse_single_date(start_str)
-        is_current = bool(re.search(r"present|current|now", end_str, re.IGNORECASE))
-
-        if is_current:
-            end_dt = datetime.now()
-        else:
-            end_dt = self._parse_single_date(end_str)
-
-        return start_dt, end_dt, is_current
-
-    def _parse_single_date(self, text: str) -> datetime | None:
-        text = text.strip().lower()
-        # Pattern 1: Month Year (e.g. 'Jan 2021', 'January 2020')
-        m1 = re.search(r"([a-z]+)\.?\s+((?:19|20)\d{2})", text)
-        if m1:
-            m_str, y_str = m1.group(1), m1.group(2)
-            month = MONTH_MAP.get(m_str[:3], 1)
-            return datetime(int(y_str), month, 1)
-
-        # Pattern 2: MM/YYYY or M/YYYY or MM/YY
-        m2 = re.search(r"\b(\d{1,2})/(?:(19\d{2}|20\d{2})|(\d{2}))\b", text)
-        if m2:
-            m = int(m2.group(1))
-            if m2.group(2):
-                y = int(m2.group(2))
-            else:
-                short_y = int(m2.group(3))
-                y = short_y + (2000 if short_y < 50 else 1900)
-            return datetime(y, min(12, max(1, m)), 1)
-
-        # Pattern 3: Just Year (e.g. '2021')
-        m3 = re.search(r"\b((?:19|20)\d{2})\b", text)
-        if m3:
-            return datetime(int(m3.group(1)), 1, 1)
-
-        return None
-
-    def _extract_title_org(self, lines: list[str], current_idx: int, date_match: re.Match) -> tuple[str, str]:
-        current_line = lines[current_idx]
-        # Check if title/org are on the same line as the date (e.g. "Software Engineer - Google | 2020 - 2022")
-        line_without_date = current_line[:date_match.start()] + current_line[date_match.end():]
-        line_without_date = re.sub(r"[|\-–—]", " ", line_without_date).strip()
-
-        candidate_line = line_without_date
-        if not candidate_line and current_idx > 0:
-            candidate_line = lines[current_idx - 1].strip()
-
-        # Heuristic split by 'at', '@', '|', or ','
-        parts = re.split(r"\s+(?:at|@|\|)\s+|,", candidate_line, maxsplit=1)
-        if len(parts) == 2:
-            return parts[0].strip() or "Engineer", parts[1].strip() or "Organization"
-        elif candidate_line:
-            return candidate_line, "Organization"
-        return "Software Engineer", "Organization"
-
-    def _extract_highlights(self, lines: list[str], start_idx: int) -> list[str]:
+    def _extract_highlights(self, lines: list[str], start: int) -> list[str]:
         highlights = []
-        for i in range(start_idx, min(len(lines), start_idx + 4)):
-            line = lines[i].strip()
-            if DATE_RANGE_PATTERN.search(line):
+        for index in range(start, min(len(lines), start + 4)):
+            line = lines[index]
+            bullet = line.startswith(("-", "•", "*"))
+            if _heading(line) or (not bullet and DATE_RANGE_PATTERN.search(line)):
                 break
-            if line.startswith(("-", "•", "*")):
+            if index + 1 < len(lines) and DATE_RANGE_PATTERN.fullmatch(lines[index + 1]):
+                break
+            if bullet or len(line) > 20:
                 highlights.append(line.lstrip("-•* ").strip())
-            elif len(line) > 20:
-                highlights.append(line)
         return highlights[:3]
-
-    def _calculate_non_overlapping_tenure(self, intervals: list[tuple[datetime, datetime]]) -> int:
-        """Merge overlapping intervals to prevent double-counting parallel employments."""
-        if not intervals:
-            return 0
-        sorted_intervals = sorted(intervals, key=lambda x: x[0])
-        merged: list[tuple[datetime, datetime]] = [sorted_intervals[0]]
-
-        for current_start, current_end in sorted_intervals[1:]:
-            last_start, last_end = merged[-1]
-            if current_start <= last_end:
-                merged[-1] = (last_start, max(last_end, current_end))
-            else:
-                merged.append((current_start, current_end))
-
-        total_months = 0
-        for start, end in merged:
-            total_months += max(1, (end.year - start.year) * 12 + (end.month - start.month))
-        return total_months

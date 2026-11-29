@@ -103,9 +103,45 @@ def clean_html_text(raw_html: str) -> str:
     text = re.sub(r"<br\s*/?>|</p>|</div>|</li>", "\n", raw_html, flags=re.IGNORECASE)
     text = re.sub(r"<[^>]+>", " ", text)
     text = html.unescape(text)
-    text = re.sub(r"[ \t]+", " ", text)
+    text = re.sub(r"[ \t\u200b\xa0]+", " ", text)
+    text = re.sub(r"\s+([.,;:!?])", r"\1", text)
+    text = re.sub(r"[ \t]*\n[ \t]*", "\n", text)
     text = re.sub(r"\n{3,}", "\n\n", text)
     return text.strip()
+
+
+def clean_job_url(url: str) -> str:
+    """Normalize and validate external job posting URLs, discarding invalid or malformed entries."""
+    if not url or not isinstance(url, str):
+        return ""
+    clean = url.strip()
+    if clean.lower() in ("nan", "none", "null", "undefined", ""):
+        return ""
+    # Ensure scheme
+    if not re.match(r"^https?://", clean, re.IGNORECASE):
+        if "." in clean and not clean.startswith(("/", "\\")):
+            clean = "https://" + clean
+        else:
+            return ""
+    # Clean whitespace or linebreaks
+    clean = re.sub(r"\s+", "", clean)
+    # Strip tracking parameters
+    clean = clean.split("?utm_")[0].split("&utm_")[0]
+    return clean
+
+
+def extract_experience_requirement(text: str) -> str:
+    """Extract standardized experience requirement string from job text/description."""
+    if not text or not isinstance(text, str):
+        return ""
+    match = re.search(
+        r"\b(?:(\d{1,2})\s*(?:-|to)\s*)?(\d{1,2})\+?\s*(?:years?|yrs?)(?:\s+of)?\s+experience\b",
+        text,
+        re.IGNORECASE,
+    )
+    if match:
+        return match.group(0).strip()
+    return ""
 
 
 def normalize_open_apply_jobs(
@@ -123,6 +159,7 @@ def normalize_open_apply_jobs(
     logger.info("Loaded Open Apply parquet with %d rows. Columns: %s", len(df), list(df.columns))
 
     records: list[dict[str, Any]] = []
+    seen_source_ids: set[str] = set()
     collected_iso = datetime.now(timezone.utc).isoformat()
 
     count = 0
@@ -130,8 +167,12 @@ def normalize_open_apply_jobs(
         if count >= max_records:
             break
 
+        # Filter expired or inactive postings
+        if row.get("is_active") is False or str(row.get("status") or "").lower() in ("expired", "closed", "inactive", "archived"):
+            continue
+
         orig_title = str(row.get("title") or row.get("job_title") or "").strip()
-        if not orig_title or orig_title.lower() == "nan":
+        if not orig_title or orig_title.lower() in ("nan", "none", "null"):
             continue
 
         company = str(row.get("source_slug") or row.get("company_name") or row.get("company") or "").strip()
@@ -155,8 +196,12 @@ def normalize_open_apply_jobs(
         if len(clean_desc) < 50:
             continue
 
-        source_url = str(row.get("apply_url") or row.get("url") or row.get("job_url") or "").strip()
+        source_url = clean_job_url(str(row.get("apply_url") or row.get("url") or row.get("job_url") or ""))
         source_id = str(row.get("id") or row.get("job_id") or uuid.uuid5(uuid.NAMESPACE_URL, source_url or orig_title))
+        if source_id in seen_source_ids:
+            continue
+        seen_source_ids.add(source_id)
+
         pub_date = str(row.get("posted_at") or row.get("date_posted") or row.get("created_at") or "").strip()
 
         # Title normalizer
@@ -168,6 +213,8 @@ def normalize_open_apply_jobs(
         sal_max = float(row.get("salary_max")) if pd.notna(row.get("salary_max")) else None
         curr = str(row.get("salary_currency")) if pd.notna(row.get("salary_currency")) else None
 
+        exp_req = extract_experience_requirement(clean_desc)
+
         job_record = NormalizedJob(
             job_id=str(uuid.uuid5(uuid.NAMESPACE_DNS, f"openapply:{source_id}")),
             source_id=source_id,
@@ -178,7 +225,7 @@ def normalize_open_apply_jobs(
             location=location if location.lower() != "nan" else "Unspecified",
             country=country if country.lower() != "nan" else "Global",
             employment_type=str(row.get("employment_type") or "Full-time"),
-            experience_requirements="",
+            experience_requirements=exp_req,
             education_requirements="",
             required_skills=[],
             preferred_skills=[],
@@ -301,11 +348,13 @@ def normalize_stapply_jobs(
     ]
 
     records: list[dict[str, Any]] = []
+    seen_source_ids: set[str] = set()
     rejections: dict[str, int] = {
         "missing_title": 0,
         "empty_or_short_description": 0,
         "stale_listing": 0,
         "non_english": 0,
+        "duplicate_source_id": 0,
     }
     collected_iso = datetime.now(timezone.utc).isoformat()
     count = 0
@@ -345,7 +394,13 @@ def normalize_stapply_jobs(
                 continue
 
             gid = str(row.get("global_id") or row.get("uuid") or row.get("ats_id") or "")
-            source_url = str(row.get("apply_url") or row.get("url") or "").strip()
+            if gid and gid in seen_source_ids:
+                rejections["duplicate_source_id"] += 1
+                continue
+            if gid:
+                seen_source_ids.add(gid)
+
+            source_url = clean_job_url(str(row.get("apply_url") or row.get("url") or ""))
             job_id = str(uuid.uuid5(uuid.NAMESPACE_DNS, f"stapply:{gid or source_url or orig_title}"))
 
             # Clean title
@@ -364,6 +419,8 @@ def normalize_stapply_jobs(
 
             pub_date = str(row.get("posted_at") or "").strip()
             exp_req = str(row.get("experience") or "").strip() if pd.notna(row.get("experience")) else ""
+            if not exp_req:
+                exp_req = extract_experience_requirement(clean_desc)
             edu_req = str(row.get("education_requirements") or "").strip() if pd.notna(row.get("education_requirements")) else ""
 
             # Skills
@@ -431,6 +488,7 @@ def normalize_djinni_jobs(
 
     pf = pq.ParquetFile(parquet_path)
     records: list[dict[str, Any]] = []
+    seen_source_ids: set[str] = set()
     collected_iso = datetime.now(timezone.utc).isoformat()
     count = 0
 
@@ -447,6 +505,10 @@ def normalize_djinni_jobs(
                 continue
 
             row_id = str(row.get("id") or count)
+            if row_id in seen_source_ids:
+                continue
+            seen_source_ids.add(row_id)
+
             job_id = str(uuid.uuid5(uuid.NAMESPACE_DNS, f"djinni:{row_id}"))
 
             norm_title = re.sub(r"[_\-\|\(\)]+", " ", orig_title)
@@ -459,6 +521,10 @@ def normalize_djinni_jobs(
             if comp.lower() == "nan":
                 comp = "Unknown"
 
+            exp_req = str(row.get("Exp Years") or "").strip()
+            if not exp_req or exp_req.lower() == "nan":
+                exp_req = extract_experience_requirement(desc)
+
             rec = NormalizedJob(
                 job_id=job_id,
                 source_id=row_id,
@@ -469,7 +535,7 @@ def normalize_djinni_jobs(
                 location="Remote / Global",
                 country="Global",
                 employment_type="Full-time",
-                experience_requirements=str(row.get("Exp Years") or ""),
+                experience_requirements=exp_req,
                 education_requirements="",
                 required_skills=req_skills,
                 preferred_skills=[],

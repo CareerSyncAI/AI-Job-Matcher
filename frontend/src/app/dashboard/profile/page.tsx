@@ -114,26 +114,34 @@ export default function ProfilePage() {
 
   // Fetch full profile data
   useEffect(() => {
+    const abortController = new AbortController();
     const fetchProfile = async () => {
       try {
-        const res = await api.get("/auth/profile");
+        const res = await api.get("/auth/profile", { signal: abortController.signal });
+        if (abortController.signal.aborted) return;
         const data: UserProfileData = res.data;
         setProfile(data);
-        setFullName(data.name || data.full_name || "");
-        setHeadline(data.headline || "");
-        setLocation(data.location || "");
-        setOrganizationName(data.organization_name || "");
-        setBio(data.bio || "");
-        setSkills(data.skills || []);
+        setFullName(data?.name || data?.full_name || "");
+        setHeadline(data?.headline || "");
+        setLocation(data?.location || "");
+        setOrganizationName(data?.organization_name || "");
+        setBio(data?.bio || "");
+        setSkills(Array.isArray(data?.skills) ? data.skills : []);
       } catch (err: unknown) {
+        if (abortController.signal.aborted) return;
         console.error("Failed to load profile:", err);
         setProfileError(getApiErrorMessage(err, "Could not retrieve account details from database."));
       } finally {
-        setLoading(false);
+        if (!abortController.signal.aborted) {
+          setLoading(false);
+        }
       }
     };
 
-    fetchProfile();
+    void fetchProfile();
+    return () => {
+      abortController.abort();
+    };
   }, []);
 
   // Skill management

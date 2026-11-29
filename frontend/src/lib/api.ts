@@ -21,6 +21,7 @@ export const getAccessToken = () => accessToken;
 api.interceptors.request.use((config) => {
   const token = getAccessToken();
   if (token) {
+    config.headers = config.headers || {};
     config.headers.Authorization = `Bearer ${token}`;
   }
   return config;
@@ -42,6 +43,7 @@ api.interceptors.response.use(
 
     if (error.response?.status === 401 && !original._retry) {
       original._retry = true;
+      original.headers = original.headers || {};
 
       if (!refreshPromise) {
         refreshPromise = axios
@@ -84,6 +86,33 @@ export interface APIErrorDetails {
   message: string;
   requestId?: string | null;
   statusCode?: number;
+}
+
+/**
+ * Extracts structured error information adhering to the backend envelope:
+ * { "error": { "code", "message", "request_id" } }
+ */
+export function getApiErrorDetails(error: unknown, fallbackMessage = "An unexpected error occurred."): APIErrorDetails {
+  const message = getApiErrorMessage(error, fallbackMessage);
+  const axiosError = error as {
+    response?: {
+      status?: number;
+      data?: {
+        error?: {
+          code?: string;
+          message?: string;
+          request_id?: string | null;
+        };
+      };
+    };
+  };
+  const errObj = axiosError?.response?.data?.error;
+  return {
+    code: typeof errObj === "object" && errObj ? errObj.code : undefined,
+    message,
+    requestId: typeof errObj === "object" && errObj ? errObj.request_id : null,
+    statusCode: axiosError?.response?.status,
+  };
 }
 
 /**
@@ -147,8 +176,17 @@ export function getApiErrorMessage(error: unknown, fallbackMessage = "An unexpec
   }
 
   // 4. Client error message
-  if (axiosError instanceof Error && axiosError.message && !axiosError.message.includes("status code")) {
-    return axiosError.message;
+  const clientMsg =
+    axiosError instanceof Error
+      ? axiosError.message
+      : typeof (axiosError as { message?: string })?.message === "string"
+      ? (axiosError as { message: string }).message
+      : null;
+  if (clientMsg && !clientMsg.includes("status code")) {
+    if (clientMsg === "Network Error") {
+      return "Network connection error. Unable to connect to server.";
+    }
+    return clientMsg;
   }
 
   return fallbackMessage;

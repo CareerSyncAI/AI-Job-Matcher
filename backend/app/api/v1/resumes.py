@@ -1,22 +1,48 @@
 import asyncio
 import logging
 import re
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    File,
+    HTTPException,
+    Request,
+    Response,
+    UploadFile,
+    status,
+)
+from sqlalchemy import and_, or_, update
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_recruiter_profile
 from app.core.config import get_settings
 from app.core.logging import mask_email
 from app.db.session import SessionLocal, get_db
-from app.models.entities import Application, CandidateProfile, Job, RecruiterProfile, Resume, User
-from app.models.enums import ApplicationStatus, AttentionReason, ProcessingStatus, UserRole
+from app.models.entities import (
+    Application,
+    CandidateProfile,
+    Job,
+    RecruiterProfile,
+    Resume,
+    ResumeAnalysisRun,
+    User,
+)
+from app.models.enums import (
+    ApplicationStatus,
+    AttentionReason,
+    ProcessingStatus,
+    ResumeAnalysisStatus,
+    UserRole,
+)
 from app.schemas.resumes import (
     AnalyzeTextPayload,
     ATSAnalysisSchema,
-    ATSIssueSchema,
+    ResumeAnalysisStatusResponse,
     ResumeResponse,
 )
 from app.services.application_status import record_application_status_change
@@ -26,6 +52,7 @@ from app.services.education_extractor import extract_education_from_text
 from app.services.evaluation import EvaluationService
 from app.services.experience_extractor import extract_experience_years_from_text
 from app.services.jobs import JobService
+from app.services.resume_analysis import ResumeAnalysisService, build_ats_analysis_schema
 from app.services.resumes import ResumeService
 from app.services.text_extraction import (
     DocumentSecurityError,
@@ -318,27 +345,57 @@ def _process_resume_inline(resume_id: UUID, job_id: UUID) -> None:
     settings = get_settings()
     db = SessionLocal()
     try:
+        now = datetime.now(UTC)
+        stale_threshold = now - timedelta(seconds=max(settings.resume_extraction_timeout_seconds * 2, 120))
+        claim = db.execute(
+            update(Resume)
+            .where(
+                Resume.id == resume_id,
+                or_(
+                    Resume.processing_status.in_([ProcessingStatus.QUEUED, ProcessingStatus.UPLOADING]),
+                    and_(
+                        Resume.processing_status == ProcessingStatus.PROCESSING,
+                        Resume.updated_at < stale_threshold,
+                    ),
+                ),
+            )
+            .values(
+                processing_status=ProcessingStatus.PROCESSING,
+                updated_at=now,
+            )
+            .execution_options(synchronize_session=False)
+        )
+        db.commit()
+        if (claim.rowcount or 0) != 1:
+            existing = db.get(Resume, resume_id)
+            if existing:
+                logger.info(
+                    "Resume %s not available for inline processing claim (status: %s); skipping duplicate execution.",
+                    resume_id,
+                    existing.processing_status,
+                )
+            return
+
         resume = db.get(Resume, resume_id)
         if not resume:
-            logger.error("Resume %s not found for inline processing", resume_id)
+            logger.error("Resume %s not found for inline processing after claim", resume_id)
             return
 
-        if resume.processing_status == ProcessingStatus.NEEDS_ATTENTION:
-            logger.warning(
-                "Resume %s is already marked %s; aborting inline processing.",
-                resume_id,
-                resume.processing_status,
+        from app.services.storage import StoragePathError, resolve_safe_storage_path
+
+        try:
+            file_path = resolve_safe_storage_path(
+                resume.storage_key,
+                upload_directory=settings.upload_directory,
+                require_file=True,
             )
-            return
-
-        resume.processing_status = ProcessingStatus.PROCESSING
-        db.commit()
-
-        root = settings.upload_directory.expanduser().resolve()
-        file_path = (root / resume.storage_key).resolve()
-
-        if not file_path.exists():
-            logger.error("Resume file missing on disk for resume %s (storage_key: %s)", resume.id, resume.storage_key)
+        except (StoragePathError, FileNotFoundError) as path_err:
+            logger.error(
+                "Resume file invalid/missing on disk for resume %s (storage_key: %s): %s",
+                resume.id,
+                resume.storage_key,
+                path_err,
+            )
             resume.processing_status = ProcessingStatus.NEEDS_ATTENTION
             resume.needs_attention_reason = AttentionReason.FILE_CORRUPTED
             db.commit()
@@ -442,8 +499,16 @@ def _process_resume_inline(resume_id: UUID, job_id: UUID) -> None:
             resume.needs_attention_reason = None
         except Exception as eval_exc:
             logger.error("Evaluation failed for application %s: %s", application.id, eval_exc)
-            resume.processing_status = ProcessingStatus.NEEDS_ATTENTION
-            resume.needs_attention_reason = AttentionReason.ANALYSIS_FAILED
+            db.rollback()
+            try:
+                res_rec = db.get(Resume, resume_id)
+                if res_rec and res_rec.processing_status != ProcessingStatus.NEEDS_ATTENTION:
+                    res_rec.processing_status = ProcessingStatus.NEEDS_ATTENTION
+                    res_rec.needs_attention_reason = AttentionReason.ANALYSIS_FAILED
+                    db.commit()
+            except Exception:
+                db.rollback()
+            return
 
         db.commit()
     except Exception as exc:
@@ -518,6 +583,19 @@ def get_resume(
 
     verify_resume_access(resume, current_user, db)
 
+    # Auto-recover if stranded in PROCESSING state beyond timeout lease
+    if resume.processing_status == ProcessingStatus.PROCESSING:
+        settings = get_settings()
+        timeout = max(settings.resume_extraction_timeout_seconds * 2, 120)
+        now = datetime.now(UTC)
+        if resume.updated_at:
+            ref_dt = resume.updated_at if resume.updated_at.tzinfo else resume.updated_at.replace(tzinfo=UTC)
+            if (now - ref_dt).total_seconds() > timeout:
+                resume.processing_status = ProcessingStatus.NEEDS_ATTENTION
+                resume.needs_attention_reason = AttentionReason.ANALYSIS_FAILED
+                db.commit()
+                db.refresh(resume)
+
     return ResumeResponse(
         id=resume.id,
         mime_type=resume.mime_type,
@@ -526,6 +604,95 @@ def get_resume(
         needs_attention_reason=resume.needs_attention_reason,
         uploaded_at=resume.created_at,
     )
+
+
+@download_router.delete("/{resume_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_resume(
+    resume_id: UUID,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Response:
+    """Safely delete a candidate's unneeded or failed resume.
+
+    Enforces:
+    - Candidate ownership: Candidate can only delete their own resume.
+    - Historical evaluation record protection: If any submitted application references this resume,
+      deletion is rejected with HTTP 409 Conflict to protect audit trails.
+    - If unattached: Deletes physical storage, cascades associated analysis runs, and removes resume record.
+    """
+    resume = db.get(Resume, resume_id)
+    if not resume:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Resume not found.")
+
+    if current_user.role == UserRole.RECRUITER:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Recruiters cannot delete candidate resume documents.",
+        )
+
+    verify_resume_access(resume, current_user, db)
+
+    # Prevent deleting a resume while processing or an analysis run is active
+    active_run_exists = (
+        db.query(ResumeAnalysisRun.id)
+        .filter(
+            ResumeAnalysisRun.resume_id == resume_id,
+            ResumeAnalysisRun.status.in_([ResumeAnalysisStatus.QUEUED, ResumeAnalysisStatus.RUNNING]),
+        )
+        .first()
+        is not None
+    )
+    if (
+        resume.processing_status in (ProcessingStatus.QUEUED, ProcessingStatus.UPLOADING, ProcessingStatus.PROCESSING)
+        or active_run_exists
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cannot delete resume while analysis or processing is in progress.",
+        )
+
+    # Protect historical evaluation records of submitted applications
+    linked_applications_count = (
+        db.query(Application)
+        .filter(Application.resume_id == resume_id)
+        .count()
+    )
+    if linked_applications_count > 0:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Cannot delete resume: resume is associated with submitted job application(s). "
+                "Historical evaluation records and candidate audit trails must be preserved."
+            ),
+        )
+
+    storage_key = resume.storage_key
+    resume_id_val = resume.id
+    filename_val = resume.original_filename
+
+    # Clean up associated analysis runs and remove resume record first
+    db.query(ResumeAnalysisRun).filter(ResumeAnalysisRun.resume_id == resume_id).delete(synchronize_session=False)
+    record_audit_event(
+        db,
+        action="resume_deleted",
+        resource_type="resume",
+        actor_user_id=current_user.id,
+        resource_id=resume_id_val,
+        request_id=getattr(request.state, "request_id", None) if hasattr(request, "state") else None,
+        metadata={"filename": filename_val},
+    )
+    db.delete(resume)
+    db.commit()
+
+    # Clean up physical storage after transaction commits so DB reference check sees it removed
+    if storage_key:
+        try:
+            ResumeService.delete_storage_key(storage_key, db=db)
+        except Exception as exc:
+            logger.warning("Could not delete physical storage key %s: %s", storage_key, exc)
+
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @download_router.get("/{resume_id}/ats", response_model=ATSAnalysisSchema)
@@ -541,50 +708,41 @@ def analyze_stored_resume_ats(
 
     verify_resume_access(resume, current_user, db)
 
+    # Auto-recover if stranded in PROCESSING state beyond timeout lease
+    if resume.processing_status == ProcessingStatus.PROCESSING:
+        settings = get_settings()
+        timeout = max(settings.resume_extraction_timeout_seconds * 2, 120)
+        now = datetime.now(UTC)
+        if resume.updated_at:
+            ref_dt = resume.updated_at if resume.updated_at.tzinfo else resume.updated_at.replace(tzinfo=UTC)
+            if (now - ref_dt).total_seconds() > timeout:
+                resume.processing_status = ProcessingStatus.NEEDS_ATTENTION
+                resume.needs_attention_reason = AttentionReason.ANALYSIS_FAILED
+                db.commit()
+                db.refresh(resume)
+
     text = resume.extracted_text or ""
     if not text.strip() and resume.storage_key:
         try:
-            from app.core.config import get_settings
+            from app.services.storage import resolve_safe_storage_path
             from app.services.text_extraction import extract_text_from_file
+
             settings = get_settings()
-            root = settings.upload_directory.expanduser().resolve()
-            file_path = (root / resume.storage_key).resolve()
-            if file_path.exists():
-                extracted = extract_text_from_file(file_path, resume.mime_type)
-                if extracted and extracted.strip():
-                    text = extracted
-                    resume.extracted_text = extracted
-                    db.commit()
+            file_path = resolve_safe_storage_path(
+                resume.storage_key,
+                upload_directory=settings.upload_directory,
+                require_file=True,
+            )
+            extracted = extract_text_from_file(file_path, resume.mime_type)
+            if extracted and extracted.strip():
+                text = extracted
+                resume.extracted_text = extracted
+                db.commit()
         except Exception:
             pass
 
     res = ats_analyzer.analyze(text)
-    return ATSAnalysisSchema(
-        overall_ats_score=res.overall_ats_score,
-        grade=res.grade,
-        section_score=res.section_score,
-        contact_score=res.contact_score,
-        impact_score=res.impact_score,
-        formatting_score=res.formatting_score,
-        skills_score=res.skills_score,
-        detected_sections=res.detected_sections,
-        detected_skills=res.detected_skills,
-        missing_critical_sections=res.missing_critical_sections,
-        contact_details=res.contact_details,
-        action_verbs_found=res.action_verbs_found,
-        quantifiable_metrics_count=res.quantifiable_metrics_count,
-        word_count=res.word_count,
-        strengths=res.strengths,
-        issues=[
-            ATSIssueSchema(
-                category=i.category,
-                severity=i.severity,
-                issue=i.issue,
-                recommendation=i.recommendation,
-            )
-            for i in res.issues
-        ],
-    )
+    return build_ats_analysis_schema(res)
 
 
 @download_router.post("/analyze-text-ats", response_model=ATSAnalysisSchema)
@@ -594,29 +752,118 @@ def analyze_text_ats(
 ) -> ATSAnalysisSchema:
     """Instant ATS quality inspection for raw resume text in Resume Studio."""
     res = ats_analyzer.analyze(payload.text)
-    return ATSAnalysisSchema(
-        overall_ats_score=res.overall_ats_score,
-        grade=res.grade,
-        section_score=res.section_score,
-        contact_score=res.contact_score,
-        impact_score=res.impact_score,
-        formatting_score=res.formatting_score,
-        skills_score=res.skills_score,
-        detected_sections=res.detected_sections,
-        detected_skills=res.detected_skills,
-        missing_critical_sections=res.missing_critical_sections,
-        contact_details=res.contact_details,
-        action_verbs_found=res.action_verbs_found,
-        quantifiable_metrics_count=res.quantifiable_metrics_count,
-        word_count=res.word_count,
-        strengths=res.strengths,
-        issues=[
-            ATSIssueSchema(
-                category=i.category,
-                severity=i.severity,
-                issue=i.issue,
-                recommendation=i.recommendation,
-            )
-            for i in res.issues
-        ],
+    return build_ats_analysis_schema(res)
+
+
+def _get_authorized_resume(resume_id: UUID, current_user: User, db: Session) -> Resume:
+    resume = db.get(Resume, resume_id)
+    if not resume:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Resume not found.")
+    verify_resume_access(resume, current_user, db)
+
+    # Auto-recover if stranded in PROCESSING state beyond timeout lease
+    if resume.processing_status == ProcessingStatus.PROCESSING:
+        settings = get_settings()
+        timeout = max(settings.resume_extraction_timeout_seconds * 2, 120)
+        now = datetime.now(UTC)
+        if resume.updated_at:
+            ref_dt = resume.updated_at if resume.updated_at.tzinfo else resume.updated_at.replace(tzinfo=UTC)
+            if (now - ref_dt).total_seconds() > timeout:
+                resume.processing_status = ProcessingStatus.NEEDS_ATTENTION
+                resume.needs_attention_reason = AttentionReason.ANALYSIS_FAILED
+                db.commit()
+                db.refresh(resume)
+    return resume
+
+
+@download_router.post(
+    "/{resume_id}/analysis",
+    response_model=ResumeAnalysisStatusResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+def start_resume_analysis(
+    resume_id: UUID,
+    request: Request,
+    background_tasks: BackgroundTasks,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> ResumeAnalysisStatusResponse:
+    """Explicitly start an asynchronous resume analysis run."""
+    resume = _get_authorized_resume(resume_id, current_user, db)
+    run = ResumeAnalysisService.start_run(
+        db,
+        resume=resume,
+        initiated_by_user_id=current_user.id,
     )
+    record_audit_event(
+        db,
+        action="resume_analysis_started",
+        resource_type="resume_analysis_run",
+        actor_user_id=current_user.id,
+        resource_id=run.id,
+        request_id=getattr(request.state, "request_id", None),
+        metadata={"resume_id": str(resume_id), "attempt_number": run.attempt_number},
+    )
+    db.commit()
+    return ResumeAnalysisService.dispatch(run, db=db, background_tasks=background_tasks)
+
+
+@download_router.get("/{resume_id}/analysis", response_model=ResumeAnalysisStatusResponse)
+def get_latest_resume_analysis(
+    resume_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> ResumeAnalysisStatusResponse:
+    """Get the latest resume analysis run status (or 'ready' if none started yet)."""
+    _get_authorized_resume(resume_id, current_user, db)
+    return ResumeAnalysisService.get_latest_status(db, resume_id=resume_id)
+
+
+@download_router.get("/{resume_id}/analysis/{run_id}", response_model=ResumeAnalysisStatusResponse)
+def get_resume_analysis_run(
+    resume_id: UUID,
+    run_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> ResumeAnalysisStatusResponse:
+    """Poll a specific resume analysis run by ID."""
+    _get_authorized_resume(resume_id, current_user, db)
+    return ResumeAnalysisService.get_run_status(db, resume_id=resume_id, run_id=run_id)
+
+
+@download_router.post(
+    "/{resume_id}/analysis/{run_id}/retry",
+    response_model=ResumeAnalysisStatusResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+def retry_resume_analysis_run(
+    resume_id: UUID,
+    run_id: UUID,
+    request: Request,
+    background_tasks: BackgroundTasks,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> ResumeAnalysisStatusResponse:
+    """Retry a failed resume analysis run."""
+    resume = _get_authorized_resume(resume_id, current_user, db)
+    run = ResumeAnalysisService.retry_run(
+        db,
+        resume=resume,
+        run_id=run_id,
+        initiated_by_user_id=current_user.id,
+    )
+    record_audit_event(
+        db,
+        action="resume_analysis_retried",
+        resource_type="resume_analysis_run",
+        actor_user_id=current_user.id,
+        resource_id=run.id,
+        request_id=getattr(request.state, "request_id", None),
+        metadata={
+            "resume_id": str(resume_id),
+            "retry_of_run_id": str(run_id),
+            "attempt_number": run.attempt_number,
+        },
+    )
+    db.commit()
+    return ResumeAnalysisService.dispatch(run, db=db, background_tasks=background_tasks)

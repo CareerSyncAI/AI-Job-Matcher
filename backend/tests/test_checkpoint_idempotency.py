@@ -7,13 +7,19 @@ Verifies:
 4. Atomic temporary file promotion and cleanup of incomplete temporary artifacts.
 """
 import hashlib
-import json
+import sys
 import tempfile
 from pathlib import Path
-import pandas as pd
+
 import pytest
 
-from scripts.data_ingestion.config import CheckpointManager
+pd = pytest.importorskip("pandas")
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from scripts.data_ingestion.config import CheckpointManager  # noqa: E402
 
 
 def compute_sha256(filepath: Path) -> str:
@@ -65,8 +71,6 @@ def test_interrupted_batch_resumption_no_duplication_or_skips():
         ckpt_file = tmp_path / "ckpt.json"
         out_parquet = tmp_path / "target.parquet"
         mgr = CheckpointManager(ckpt_file)
-
-        batch_size = 50
 
         # Run 1: Interrupted after 1 batch (rows 0-49)
         batch1 = source_df.iloc[0:50]

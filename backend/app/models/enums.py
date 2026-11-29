@@ -24,6 +24,7 @@ class ApplicationStatus(StrEnum):
     INTERVIEWING = "interviewing"
     OFFERED = "offered"
     HIRED = "hired"
+    WITHDRAWN = "withdrawn"
 
 
 class ProcessingStatus(StrEnum):
@@ -45,6 +46,14 @@ class AttentionReason(StrEnum):
 
 
 class EvaluationStatus(StrEnum):
+    QUEUED = "queued"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+
+
+class ResumeAnalysisStatus(StrEnum):
+    READY = "ready"
     QUEUED = "queued"
     RUNNING = "running"
     COMPLETED = "completed"

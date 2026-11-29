@@ -7,6 +7,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException, status
+from sqlalchemy import inspect
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.config import get_settings
@@ -231,6 +232,7 @@ class BaseEvaluationEngine(ABC):
         candidate: CandidateProfile,
         resume: Resume | None,
         weights: Weights,
+        precomputed_candidate_data: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Produce deterministic/explainable scoring factors and evidence items."""
         pass
@@ -258,27 +260,49 @@ class DeterministicEvaluationEngine(BaseEvaluationEngine):
         candidate: CandidateProfile,
         resume: Resume | None,
         weights: Weights,
+        precomputed_candidate_data: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         weights.validate()
 
         resume_text = (resume.extracted_text or "") if resume else ""
 
-        # 1. Extract skills from resume text using full taxonomy
-        extracted_from_resume = taxonomy.extract_skills_from_text(resume_text)
-        detected_skills_map = {s["canonical_name"].casefold(): s for s in extracted_from_resume}
+        if precomputed_candidate_data is not None:
+            detected_skills_map = precomputed_candidate_data["detected_skills_map"]
+            unsupported_skills_map = precomputed_candidate_data["unsupported_skills_map"]
+            all_candidate_skills = precomputed_candidate_data["all_candidate_skills"]
+            candidate_years_raw = precomputed_candidate_data.get("candidate_years_raw", candidate.total_experience_years)
+            candidate_degree = precomputed_candidate_data.get("candidate_degree")
+            candidate_corpus = precomputed_candidate_data.get("candidate_corpus")
+        else:
+            # 1. Extract supported and unsupported skill mentions from resume text using full taxonomy
+            skill_evidence = taxonomy.extract_skill_evidence_from_text(resume_text)
+            extracted_from_resume = skill_evidence["supported"]
+            detected_skills_map = {s["canonical_name"].casefold(): s for s in extracted_from_resume}
+            unsupported_skills_map = {s["canonical_name"].casefold(): s for s in skill_evidence["unsupported"]}
 
-        # Also pull explicit skills declared in candidate profile
-        candidate_declared_skills: set[str] = set()
-        if candidate.education and isinstance(candidate.education, dict):
-            raw_skills = candidate.education.get("skills")
-            if isinstance(raw_skills, (list, tuple, set)):
-                for s in raw_skills:
-                    if isinstance(s, str):
-                        canon = taxonomy.normalize(s) or s
-                        candidate_declared_skills.add(canon.casefold())
+            # Also pull explicit skills declared in candidate profile
+            candidate_declared_skills: set[str] = set()
+            if candidate.education and isinstance(candidate.education, dict):
+                raw_skills = candidate.education.get("skills")
+                if isinstance(raw_skills, (list, tuple, set)):
+                    for s in raw_skills:
+                        if isinstance(s, str):
+                            canon = taxonomy.normalize(s) or s
+                            candidate_declared_skills.add(canon.casefold())
 
-        # Combine all candidate competencies
-        all_candidate_skills = set(detected_skills_map.keys()).union(candidate_declared_skills)
+            # Declared skills cannot override an explicit unsupported/negated mention in the resume
+            valid_declared_skills: set[str] = set()
+            for s in candidate_declared_skills:
+                if s not in unsupported_skills_map:
+                    valid_declared_skills.add(s)
+
+            # Combine all candidate competencies (demonstrated supported skills + uncontradicted declared skills)
+            all_candidate_skills = set(detected_skills_map.keys()).union(valid_declared_skills)
+            candidate_years_raw = candidate.total_experience_years
+            candidate_degree = None
+            if candidate.education and isinstance(candidate.education, dict):
+                candidate_degree = candidate.education.get("degree")
+            candidate_corpus = None
 
         evaluated_requirements: list[EvaluatedRequirement] = []
         evaluated_skills_records: list[dict[str, Any]] = []
@@ -320,27 +344,31 @@ class DeterministicEvaluationEngine(BaseEvaluationEngine):
                     confidence = EvidenceConfidence.HIGH
                     evidence_kind = EvidenceKind.DIRECT
                     claim_text = f"Directly matched skill from resume: {job_skill.name}"
+                    source_sec = "unknown"
+                    claim_str = f"Documented proficiency in {job_skill.name}."
                 else:
                     snippet_text = None
                     char_start = None
                     char_end = None
                     confidence = EvidenceConfidence.MEDIUM
                     evidence_kind = EvidenceKind.DIRECT
-                    claim_text = f"Skill '{job_skill.name}' declared in candidate profile credentials"
+                    claim_text = f"Candidate declared {job_skill.name}"
+                    source_sec = "candidate_profile"
+                    claim_str = f"Candidate declared {job_skill.name}"
 
                 evidence_claims_records.append({
                     "id": claim_id,
                     "claim_type": "skill_match",
                     "claim_text": claim_text,
                     "source_snippet": snippet_text,
-                    "source_section": "candidate_profile" if snippet_text is None else "unknown",
+                    "source_section": source_sec,
                     "character_start": char_start,
                     "character_end": char_end,
                     "confidence": confidence,
                     "evidence_kind": evidence_kind,
                     "type": "matched",
                     "requirement": job_skill.name,
-                    "claim": f"Documented proficiency in {job_skill.name}.",
+                    "claim": claim_str,
                     "required": job_skill.required,
                     "details": snippet_text,
                 })
@@ -387,9 +415,44 @@ class DeterministicEvaluationEngine(BaseEvaluationEngine):
                         "details": snippet_text,
                     })
                 else:
-                    # Missing mention: status is NOT_DETECTED, not GAP (preserves Uncertainty First principle)
                     missing_skills.append(job_skill.name)
-                    status_val = EvaluatedSkillStatus.NOT_DETECTED
+                    unsupported_info = unsupported_skills_map.get(skill_norm)
+                    if unsupported_info and unsupported_info.get("unsupported_reason") == "negated":
+                        status_val = EvaluatedSkillStatus.GAP
+                        claim_type = "skill_gap"
+                        claim_text = f"Candidate explicitly indicated no experience with '{job_skill.name}'"
+                        claim_summary = f"Confirmed skill gap for {job_skill.name} based on resume statement."
+                        evidence_type = "gap"
+                        confidence = EvidenceConfidence.HIGH
+                        snippet_text = unsupported_info.get("snippet")
+                        char_start = unsupported_info.get("character_start")
+                        char_end = unsupported_info.get("character_end")
+                    elif unsupported_info:
+                        status_val = EvaluatedSkillStatus.NOT_DETECTED
+                        reason = unsupported_info.get("unsupported_reason", "unsupported")
+                        claim_type = "not_detected"
+                        claim_text = (
+                            f"Unsupported mention ({reason.replace('_', ' ')}) for '{job_skill.name}'; "
+                            "not credited as demonstrated proficiency"
+                        )
+                        claim_summary = f"Mention of '{job_skill.name}' did not demonstrate direct proficiency."
+                        evidence_type = "not_detected"
+                        confidence = EvidenceConfidence.LOW
+                        snippet_text = unsupported_info.get("snippet")
+                        char_start = unsupported_info.get("character_start")
+                        char_end = unsupported_info.get("character_end")
+                    else:
+                        # Missing mention: status is NOT_DETECTED, not GAP (preserves Uncertainty First principle)
+                        status_val = EvaluatedSkillStatus.NOT_DETECTED
+                        claim_type = "not_detected"
+                        claim_text = f"No direct or transferable evidence detected for '{job_skill.name}'"
+                        claim_summary = f"No documented evidence of '{job_skill.name}' found in provided documents."
+                        evidence_type = "not_detected"
+                        confidence = EvidenceConfidence.LOW
+                        snippet_text = None
+                        char_start = None
+                        char_end = None
+
                     evaluated_requirements.append(
                         EvaluatedRequirement(required=job_skill.required, status=status_val)
                     )
@@ -401,19 +464,19 @@ class DeterministicEvaluationEngine(BaseEvaluationEngine):
                     })
                     evidence_claims_records.append({
                         "id": claim_id,
-                        "claim_type": "not_detected",
-                        "claim_text": f"No direct or transferable evidence detected for '{job_skill.name}'",
-                        "source_snippet": None,
+                        "claim_type": claim_type,
+                        "claim_text": claim_text,
+                        "source_snippet": snippet_text,
                         "source_section": "unknown",
-                        "character_start": None,
-                        "character_end": None,
-                        "confidence": EvidenceConfidence.LOW,
+                        "character_start": char_start,
+                        "character_end": char_end,
+                        "confidence": confidence,
                         "evidence_kind": EvidenceKind.DIRECT,
-                        "type": "not_detected",
+                        "type": evidence_type,
                         "requirement": job_skill.name,
-                        "claim": f"No documented evidence of '{job_skill.name}' found in provided documents.",
+                        "claim": claim_summary,
                         "required": job_skill.required,
-                        "details": None,
+                        "details": snippet_text,
                     })
 
         # Calculate skills score with both required and preferred skills contribution
@@ -436,7 +499,8 @@ class DeterministicEvaluationEngine(BaseEvaluationEngine):
             skills_score = 100.0
 
         # 2. Experience Score (truthful unknown handling)
-        candidate_years_raw = candidate.total_experience_years
+        if candidate_years_raw is None:
+            candidate_years_raw = candidate.total_experience_years
         required_years = float(job.experience_min_years or 0.0)
 
         if candidate_years_raw is None:
@@ -479,8 +543,7 @@ class DeterministicEvaluationEngine(BaseEvaluationEngine):
         })
 
         # 3. Education Score (no invented "Bachelor" default)
-        candidate_degree = None
-        if candidate.education and isinstance(candidate.education, dict):
+        if candidate_degree is None and candidate.education and isinstance(candidate.education, dict):
             candidate_degree = candidate.education.get("degree")
 
         required_degree = job.education_required or "Any"
@@ -516,7 +579,8 @@ class DeterministicEvaluationEngine(BaseEvaluationEngine):
         })
 
         # 4. Semantic Similarity Score (using Sublinear TF Cosine Matcher)
-        candidate_corpus = f"{candidate.name or ''} {candidate.headline or ''} {resume_text} {' '.join(all_candidate_skills)}"
+        if candidate_corpus is None:
+            candidate_corpus = f"{candidate.name or ''} {candidate.headline or ''} {resume_text} {' '.join(all_candidate_skills)}"
         job_corpus = f"{job.title} {job.description} {' '.join(s.name for s in job.skills)}"
 
         semantic_result = self.semantic_matcher.match(
@@ -610,6 +674,14 @@ class DeterministicEvaluationEngine(BaseEvaluationEngine):
             "missing_skills": missing_skills,
         }
 
+
+
+def _sort_key_datetime(dt: datetime | None) -> float:
+    if dt is None:
+        return float("-inf")
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=UTC)
+    return dt.timestamp()
 
 
 class EvaluationService:
@@ -764,21 +836,30 @@ class EvaluationService:
         candidate = application.candidate
         resume = application.resume
 
-        # Fetch latest run regardless of status to determine lifecycle state
-        latest_run = (
-            db.query(EvaluationRun)
-            .options(
-                selectinload(EvaluationRun.match_result).selectinload(MatchResult.evaluated_skills),
-                selectinload(EvaluationRun.match_result).selectinload(MatchResult.evidence_claims),
+        # Check if evaluation_runs are already loaded to avoid N+1 queries in batch listings
+        app_state = inspect(application)
+        if "evaluation_runs" not in app_state.unloaded:
+            sorted_runs = sorted(
+                application.evaluation_runs,
+                key=lambda r: (_sort_key_datetime(r.created_at), _sort_key_datetime(r.completed_at), str(r.id)),
+                reverse=True,
             )
-            .filter(EvaluationRun.application_id == application.id)
-            .order_by(
-                EvaluationRun.created_at.desc(),
-                EvaluationRun.completed_at.desc(),
-                EvaluationRun.id.desc(),
+            latest_run = sorted_runs[0] if sorted_runs else None
+        else:
+            latest_run = (
+                db.query(EvaluationRun)
+                .options(
+                    selectinload(EvaluationRun.match_result).selectinload(MatchResult.evaluated_skills),
+                    selectinload(EvaluationRun.match_result).selectinload(MatchResult.evidence_claims),
+                )
+                .filter(EvaluationRun.application_id == application.id)
+                .order_by(
+                    EvaluationRun.created_at.desc(),
+                    EvaluationRun.completed_at.desc(),
+                    EvaluationRun.id.desc(),
+                )
+                .first()
             )
-            .first()
-        )
 
         # Compute current expected configuration fingerprint for job + candidate + resume
         current_config_hash: str | None = None
@@ -846,12 +927,20 @@ class EvaluationService:
         match_result = display_run.match_result if (display_run and display_run.match_result) else None
 
         # Fetch recruiter notes
-        notes = (
-            db.query(RecruiterNote)
-            .filter(RecruiterNote.application_id == application.id)
-            .order_by(RecruiterNote.created_at.desc())
-            .first()
-        )
+        if "notes" not in app_state.unloaded:
+            sorted_notes = sorted(
+                application.notes,
+                key=lambda n: (_sort_key_datetime(n.created_at), str(n.id)),
+                reverse=True,
+            )
+            notes = sorted_notes[0] if sorted_notes else None
+        else:
+            notes = (
+                db.query(RecruiterNote)
+                .filter(RecruiterNote.application_id == application.id)
+                .order_by(RecruiterNote.created_at.desc())
+                .first()
+            )
 
         evidence_items: list[CandidateEvidenceItem] = []
         if match_result:
@@ -936,9 +1025,9 @@ class EvaluationService:
             experienceScore=match_result.experience_score if match_result else 0.0,
             educationScore=match_result.education_score if match_result else 0.0,
             semanticScore=match_result.semantic_score if match_result else 0.0,
-            matchedSkills=(match_result.ranking_attribution.get("matched_skills", []) if match_result and match_result.ranking_attribution else []),
-            transferableSkills=(match_result.ranking_attribution.get("transferable_skills", []) if match_result and match_result.ranking_attribution else []),
-            missingSkills=(match_result.ranking_attribution.get("missing_skills", []) if match_result and match_result.ranking_attribution else []),
+            matchedSkills=((match_result.ranking_attribution.get("matched_skills") or []) if match_result and isinstance(match_result.ranking_attribution, dict) else []),
+            transferableSkills=((match_result.ranking_attribution.get("transferable_skills") or []) if match_result and isinstance(match_result.ranking_attribution, dict) else []),
+            missingSkills=((match_result.ranking_attribution.get("missing_skills") or []) if match_result and isinstance(match_result.ranking_attribution, dict) else []),
             status=ui_status,
             evidence=evidence_items,
             recruiterNotes=notes.body if notes else None,

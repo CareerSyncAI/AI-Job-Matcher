@@ -96,11 +96,13 @@ SECTION_HEADER_ALIASES = {
         "experience", "work experience", "professional experience", "employment history", "career history",
         "work history", "clinical experience", "relevant experience", "accounting experience",
         "professional background", "work background", "professional history", "relevant work experience",
-        "career highlights",
+        "career highlights", "campaign experience", "consulting experience", "capstone experience",
+        "clinical rotations", "rotations",
     ),
     "education": (
         "education", "academic background", "academics", "qualifications", "degrees",
         "academic training", "education and training", "educational background", "degrees and certifications",
+        "selected coursework", "coursework", "relevant coursework",
     ),
     "projects": (
         "projects", "professional projects", "personal projects", "key projects", "academic projects",
@@ -115,9 +117,9 @@ SECTION_HEADER_ALIASES = {
 
 def _normalize_heading(value: str) -> str:
     """Normalize punctuation and whitespace while retaining a full-line heading match."""
-    normalized = re.sub(r"[^\w]|_", " ", value.casefold(), flags=re.UNICODE)
-    normalized = " ".join(normalized.split())
-    return re.sub(r"\s+continued$", "", normalized)
+    cleaned = "".join(ch if ch.isalnum() else " " for ch in value.casefold())
+    normalized = " ".join(cleaned.split())
+    return normalized.removesuffix(" continued")
 
 
 SECTION_HEADER_LOOKUP = {
@@ -218,16 +220,19 @@ class ATSAnalyzer:
             strengths.append("All primary resume sections (Experience, Skills, Education) are clearly detectable.")
 
         # ── 2. Contact Information (Weight: 20%) ──
-        email_match = re.search(r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b", text)
-        phone_match = re.search(r"\b(?:\+?\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b", text)
+        email_match = re.search(r"\b[A-Za-z0-9._%+\-]{1,64}@(?:[A-Za-z0-9\-]+\.)+[A-Za-z]{2,24}\b", text)
+        phone_match = re.search(r"\b(?:\+?\d{1,3}[-. ]?)?\(?\d{3}\)?[-. ]?\d{3}[-. ]?\d{4}\b", text)
         linkedin_match = re.search(r"\b(?:https?://)?(?:www\.)?linkedin\.com/in/[A-Za-z0-9._%+\-]+\b", text, re.IGNORECASE)
         github_match = re.search(r"\b(?:https?://)?(?:www\.)?github\.com/[A-Za-z0-9._%+\-]+\b", text, re.IGNORECASE)
         portfolio_match = re.search(
-            r"\b(?:portfolio|personal\s+website|website)\s*[:|\-]?\s*((?:https?://|www\.)[A-Za-z0-9.-]+(?:/[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]*)?)",
+            r"\b(?:portfolio|personal[ \t]+website|website)[ \t]*(?:[:|\-][ \t]*)?((?:https?://|www\.)[A-Za-z0-9.-]+(?:/[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]*)?)",
             text,
             re.IGNORECASE,
         )
-        location_match = re.search(r"\b(?:[A-Z][a-zA-Z\s]+,\s*(?:[A-Z]{2}|[A-Za-z]+))\b", text)
+        location_match = re.search(
+            r"\b[A-Z][a-zA-Z]{1,30}(?: [A-Z]?[a-zA-Z]{1,30}){0,3},[ \t]{0,3}(?:[A-Z]{2}|[A-Za-z]{2,30})\b",
+            text,
+        )
 
         from app.services.taxonomy import taxonomy
         detected_skills_raw = taxonomy.extract_skills_from_text(text)
@@ -296,21 +301,48 @@ class ATSAnalyzer:
         contact_score = min(100.0, contact_score)
 
         # ── 3. Action Verbs & Impact Metrics (Weight: 20%) ──
-        words_lower = [w.lower() for w in words]
+        # Partition lines by detected section to isolate accomplishments from headings, raw skills, and education
+        lines = text.splitlines()
+        current_section: str | None = None
+        has_any_detected_section = False
+        work_or_project_lines: list[str] = []
+
+        for line in lines:
+            stripped = line.strip(" \t\r\n:：|#•*-–—")
+            if not stripped:
+                continue
+            normalized_h = _normalize_heading(stripped)
+            sec = SECTION_HEADER_LOOKUP.get(normalized_h)
+            if sec:
+                current_section = sec
+                has_any_detected_section = True
+                continue  # Heading line itself is omitted so heading words (e.g. "Selected") are not counted as action verbs
+
+            # If section headers exist, only evaluate experience, projects, summary, or unheaded preamble for verbs and metrics
+            if has_any_detected_section:
+                if current_section in ("experience", "projects", "summary", None):
+                    work_or_project_lines.append(line)
+            else:
+                work_or_project_lines.append(line)
+
+        evaluation_content_text = "\n".join(work_or_project_lines) if work_or_project_lines else text
+        content_words = re.findall(r"\b[A-Za-z\-]+\b", evaluation_content_text)
+        words_lower = [w.lower() for w in content_words]
         verbs_found = sorted(list({w for w in words_lower if w in STRONG_ACTION_VERBS}))
 
         # Quantifiable metrics: percentages, currency, numerical values with explicit metric units/multipliers.
-        # Excludes standalone 4-digit years (e.g. 2021) and software versions (e.g. 3.10).
+        # Explicitly excludes standalone years, durations, and software versions (e.g. 12 years, 3.10).
+        # Includes patient volume, user counts, financial figures, percentages, request rates, latency/time savings.
         metric_matches = re.findall(
-            r"(?:\$[\d,]+(?:\.\d+)?(?:k|m|b|million|billion)?|\b\d+(?:\.\d+)?%|\b\d+x\b|\b\d+\s*(?:k|m|million|billion|users|requests|ms|seconds|hours|\+?\s*years\b))",
-            text,
+            r"(?:\$[\d,]+(?:\.\d+)?(?:k|m|b|million|billion)?|\b\d+(?:\.\d+)?%|\b\d+x\b|\b\d+(?:,\d{3})*(?:\.\d+)?(?:[ \t]{0,2}(?:k|m|b|million|billion))?[ \t]+(?:patients|users|requests|records|accounts|clients|customers|tickets|transactions|queries|calls|students|visitors|downloads|releases)\b|\b\d+(?:\.\d+)?[ \t]{0,2}(?:ms|milliseconds|seconds|minutes|hours)\b|\b\d+(?:\.\d+)?[ \t]{0,2}(?:k|m|b|million|billion)\b(?![ \t]+years?\b))",
+            evaluation_content_text,
             re.IGNORECASE,
         )
         metric_count = len(metric_matches)
 
         impact_score = 0.0
-        # Verb variety evaluation (target: at least 6 distinct strong action verbs)
-        verb_ratio = min(1.0, len(verbs_found) / 6.0)
+        # Verb variety evaluation (target: at least 5 distinct strong action verbs)
+        verb_ratio = min(1.0, len(verbs_found) / 5.0)
         impact_score += verb_ratio * 50.0
 
         # Metric presence evaluation (target: at least 4 quantifiable accomplishments)
@@ -367,8 +399,8 @@ class ATSAnalyzer:
         else:
             strengths.append(f"Optimal word count length ({word_count} words) for automated parsing.")
 
-        # Bullet point check
-        bullet_count = len(re.findall(r"(?:^|\n)\s*[•\-\*]\s+", text))
+        # Bullet point check (avoid overlapping \n and \s* to prevent polynomial ReDoS)
+        bullet_count = len(re.findall(r"(?m)^[ \t]*[•\-\*][ \t]+", text))
         if bullet_count >= 5:
             strengths.append("Clean bulleted achievement structure.")
         else:

@@ -9,13 +9,14 @@ from app.models.entities import Application, ApplicationStatusHistory
 from app.models.enums import ApplicationStatus
 
 ALLOWED_STATUS_TRANSITIONS: dict[ApplicationStatus, frozenset[ApplicationStatus]] = {
-    ApplicationStatus.NEW: frozenset({ApplicationStatus.UNDER_REVIEW, ApplicationStatus.REJECTED}),
-    ApplicationStatus.UNDER_REVIEW: frozenset({ApplicationStatus.SHORTLISTED, ApplicationStatus.REJECTED}),
-    ApplicationStatus.SHORTLISTED: frozenset({ApplicationStatus.INTERVIEWING, ApplicationStatus.REJECTED}),
-    ApplicationStatus.INTERVIEWING: frozenset({ApplicationStatus.OFFERED, ApplicationStatus.REJECTED}),
-    ApplicationStatus.OFFERED: frozenset({ApplicationStatus.HIRED, ApplicationStatus.REJECTED}),
+    ApplicationStatus.NEW: frozenset({ApplicationStatus.UNDER_REVIEW, ApplicationStatus.REJECTED, ApplicationStatus.WITHDRAWN}),
+    ApplicationStatus.UNDER_REVIEW: frozenset({ApplicationStatus.SHORTLISTED, ApplicationStatus.REJECTED, ApplicationStatus.WITHDRAWN}),
+    ApplicationStatus.SHORTLISTED: frozenset({ApplicationStatus.INTERVIEWING, ApplicationStatus.REJECTED, ApplicationStatus.WITHDRAWN}),
+    ApplicationStatus.INTERVIEWING: frozenset({ApplicationStatus.OFFERED, ApplicationStatus.REJECTED, ApplicationStatus.WITHDRAWN}),
+    ApplicationStatus.OFFERED: frozenset({ApplicationStatus.HIRED, ApplicationStatus.REJECTED, ApplicationStatus.WITHDRAWN}),
     ApplicationStatus.HIRED: frozenset(),
     ApplicationStatus.REJECTED: frozenset(),
+    ApplicationStatus.WITHDRAWN: frozenset(),
 }
 
 

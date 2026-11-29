@@ -9,18 +9,16 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from src.normalizers.skill_normalizer import SkillNormalizer
-from src.normalizers.taxonomy import ALIAS_LOOKUP, AMBIGUOUS_SKILLS
+from src.normalizers.acronym_context import AMBIGUOUS_CONTEXT, PROSE_BOUNDARY, skill_in_context
+from src.normalizers.taxonomy import ALIAS_LOOKUP
 
 
 class SkillExtractor:
     """Extracts and canonicalizes technical skills from resume text and sections."""
 
     def __init__(self):
-        self.normalizer = SkillNormalizer()
         self.alias_lookup = ALIAS_LOOKUP
         self._compiled_patterns = self._compile_patterns()
-        self._ambiguous_context_patterns = self._compile_context_patterns()
 
     def _compile_patterns(self) -> dict[str, re.Pattern]:
         """Pre-compile regex patterns with word boundaries for each skill alias, sorted by length."""
@@ -38,18 +36,6 @@ class SkillExtractor:
                 pattern = re.compile(rf"(?<![a-zA-Z0-9_]){escaped}(?![a-zA-Z0-9_])", re.IGNORECASE)
             patterns[alias] = pattern
         return patterns
-
-    def _compile_context_patterns(self) -> dict[str, list[re.Pattern]]:
-        """Pre-compile context patterns with smart word boundaries for ambiguous tokens."""
-        context_patterns = {}
-        for alias, rule in AMBIGUOUS_SKILLS.items():
-            patterns = []
-            for ctx in rule["contexts"]:
-                prefix = r"(?<![a-zA-Z0-9_])" if ctx[0].isalnum() else ""
-                suffix = r"(?![a-zA-Z0-9_])" if ctx[-1].isalnum() else ""
-                patterns.append(re.compile(rf"{prefix}{re.escape(ctx)}{suffix}", re.IGNORECASE))
-            context_patterns[alias] = patterns
-        return context_patterns
 
     def extract_from_sections(self, sections: dict[str, str]) -> list[dict[str, Any]]:
         """Extract skills across sections with section-based weighting and cross-section disambiguation."""
@@ -95,15 +81,26 @@ class SkillExtractor:
     ) -> list[dict[str, Any]]:
         results: list[dict[str, Any]] = []
         seen_canonical: set[str] = set()
-        lower_context = (context_text or text).lower()
+        clauses = PROSE_BOUNDARY.split(text)
+        skill_items = (
+            {item.strip(" \t-*•").casefold() for item in re.split(r"[,;|•\n]", text)}
+            if section == "skills" else set()
+        )
 
         for alias, pattern in self._compiled_patterns.items():
             if pattern.search(text):
                 # Disambiguation check for ambiguous short tokens (e.g. 'c', 'go', 'spring', 'cv', 'next')
-                if alias in AMBIGUOUS_SKILLS:
-                    if not self._check_ambiguous_context(lower_context, alias):
+                if alias in AMBIGUOUS_CONTEXT:
+                    if not (
+                        alias in skill_items
+                        and (alias == "airflow" or AMBIGUOUS_CONTEXT[alias].search(context_text or text))
+                        or any(
+                            skill_in_context(alias, clause, match.end())
+                            for clause in clauses
+                            for match in pattern.finditer(clause)
+                        )
+                    ):
                         continue
-
                 canonical_name, category = self.alias_lookup[alias]
                 if canonical_name not in seen_canonical:
                     seen_canonical.add(canonical_name)
@@ -117,11 +114,3 @@ class SkillExtractor:
                     })
 
         return results
-
-    def _check_ambiguous_context(self, lower_text: str, alias: str) -> bool:
-        """Verify that an ambiguous token appears within technical context rather than common prose."""
-        patterns = self._ambiguous_context_patterns.get(alias, [])
-        for pattern in patterns:
-            if pattern.search(lower_text):
-                return True
-        return False

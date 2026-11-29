@@ -42,6 +42,7 @@ EXPECTED_TABLES = {
     "jobs",
     "job_skills",
     "resumes",
+    "resume_analysis_runs",
     "applications",
     "application_status_history",
     "evaluation_runs",
@@ -67,7 +68,7 @@ def test_postgres_connection_and_pgvector_extension(pg_engine):
 
 
 def test_postgres_alembic_schema_verification(pg_engine):
-    """Verify that all 16 relational tables, critical indexes, and foreign keys exist in PostgreSQL."""
+    """Verify that all 17 relational tables, critical indexes, and foreign keys exist in PostgreSQL."""
     assert pg_engine.dialect.name == "postgresql"
     inspector = inspect(pg_engine)
     existing_tables = set(inspector.get_table_names())
@@ -80,6 +81,13 @@ def test_postgres_alembic_schema_verification(pg_engine):
 
     job_indexes = {idx["name"] for idx in inspector.get_indexes("jobs")}
     assert "ix_jobs_recruiter_id" in job_indexes, "Missing ix_jobs_recruiter_id index on jobs table"
+
+    analysis_indexes = {idx["name"] for idx in inspector.get_indexes("resume_analysis_runs")}
+    assert "uq_resume_analysis_runs_one_active" in analysis_indexes
+    assert "uq_resume_analysis_runs_retry_of_run_id" in analysis_indexes
+
+    analysis_cols = {col["name"] for col in inspector.get_columns("resume_analysis_runs")}
+    assert {"failed_stage", "lease_expires_at"}.issubset(analysis_cols)
 
     # Verify critical foreign key constraints
     job_fks = inspector.get_foreign_keys("jobs")
@@ -228,3 +236,161 @@ def test_postgres_downgrade_and_reupgrade_cycle(pg_engine):
     assert "configuration_hash" in eval_run_columns, "Column 'configuration_hash' missing from evaluation_runs"
     eval_run_indexes = {idx["name"] for idx in inspector_reloaded.get_indexes("evaluation_runs")}
     assert "ix_evaluation_runs_configuration_hash" in eval_run_indexes, "Index 'ix_evaluation_runs_configuration_hash' missing"
+
+
+def test_postgres_upgrade_from_0002_preserves_data_and_fks(pg_engine):
+    """Verify upgrading from 0002_add_eval_config_hash to head preserves existing data and enforces FKs."""
+    from alembic.config import Config
+
+    from alembic import command
+
+    backend_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    alembic_cfg = Config(os.path.join(backend_dir, "alembic.ini"))
+
+    command.downgrade(alembic_cfg, "0002_add_eval_config_hash")
+
+    user_id = uuid4()
+    recruiter_id = uuid4()
+    candidate_id = uuid4()
+    job_id = uuid4()
+    resume_id = uuid4()
+    app_id = uuid4()
+
+    with pg_engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO users (id, email, password_hash, role, is_active) "
+                "VALUES (:uid, :email, 'pw', 'recruiter', true)"
+            ),
+            {"uid": user_id, "email": f"mig_{user_id.hex[:8]}@example.com"},
+        )
+        conn.execute(
+            text("INSERT INTO recruiter_profiles (id, user_id, organization_name) VALUES (:rid, :uid, 'MigCorp')"),
+            {"rid": recruiter_id, "uid": user_id},
+        )
+        conn.execute(
+            text("INSERT INTO candidate_profiles (id, name) VALUES (:cid, 'Mig Candidate')"),
+            {"cid": candidate_id},
+        )
+        conn.execute(
+            text(
+                "INSERT INTO jobs (id, recruiter_id, title, employment_type, work_arrangement, "
+                "description, status, skills_weight, experience_weight, education_weight, semantic_weight) "
+                "VALUES (:jid, :rid, 'Eng', 'full_time', 'remote', 'Desc', 'open', 35, 35, 15, 15)"
+            ),
+            {"jid": job_id, "rid": recruiter_id},
+        )
+        conn.execute(
+            text(
+                "INSERT INTO resumes (id, candidate_id, ingestion_job_id, original_filename, storage_key, "
+                "mime_type, byte_size, sha256, processing_status) "
+                "VALUES (:rsid, :cid, :jid, 'r.pdf', :skey, 'application/pdf', 100, :sha, 'completed')"
+            ),
+            {"rsid": resume_id, "cid": candidate_id, "jid": job_id, "skey": f"k_{resume_id.hex}.pdf", "sha": "f" * 64},
+        )
+        conn.execute(
+            text(
+                "INSERT INTO applications (id, candidate_id, job_id, resume_id, status) "
+                "VALUES (:aid, :cid, :jid, :rsid, 'new')"
+            ),
+            {"aid": app_id, "cid": candidate_id, "jid": job_id, "rsid": resume_id},
+        )
+
+    command.upgrade(alembic_cfg, "head")
+
+    with pg_engine.connect() as conn:
+        preserved = conn.execute(
+            text("SELECT status::text FROM applications WHERE id = :aid"),
+            {"aid": app_id},
+        ).scalar_one()
+        assert preserved == "new"
+
+        version = conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
+        assert len(version) <= 32
+        assert version == "0007_add_withdrawn_status"
+
+    inspector = inspect(pg_engine)
+    history_fks = {fk["referred_table"] for fk in inspector.get_foreign_keys("application_status_history")}
+    assert {"applications", "users"}.issubset(history_fks)
+
+    analysis_fks = {fk["referred_table"] for fk in inspector.get_foreign_keys("resume_analysis_runs")}
+    assert {"resumes", "users"}.issubset(analysis_fks)
+
+    analysis_indexes = {idx["name"] for idx in inspector.get_indexes("resume_analysis_runs")}
+    assert "uq_resume_analysis_runs_one_active" in analysis_indexes
+    assert "uq_resume_analysis_runs_retry_of_run_id" in analysis_indexes
+
+
+def test_postgres_single_active_analysis_run_and_atomic_claim(pg_engine):
+    """Verify PostgreSQL partial unique indexes and atomic worker claim/terminal immutability."""
+    from sqlalchemy.exc import IntegrityError
+    from sqlalchemy.orm import sessionmaker
+
+    from app.models.entities import ResumeAnalysisRun
+    from app.models.enums import ResumeAnalysisStatus
+    from app.services.resume_analysis import execute_analysis_run, mark_run_failed_atomic
+
+    user_id = uuid4()
+    cand_id = uuid4()
+    resume_id = uuid4()
+
+    with pg_engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO users (id, email, password_hash, role, is_active) "
+                "VALUES (:uid, :email, 'hash123', 'candidate', true)"
+            ),
+            {"uid": user_id, "email": f"pg_conc_{user_id.hex[:8]}@example.com"},
+        )
+        conn.execute(
+            text("INSERT INTO candidate_profiles (id, user_id, name) VALUES (:cid, :uid, 'PG Conc')"),
+            {"cid": cand_id, "uid": user_id},
+        )
+        conn.execute(
+            text(
+                "INSERT INTO resumes (id, candidate_id, original_filename, storage_key, mime_type, "
+                "byte_size, sha256, processing_status, extracted_text) "
+                "VALUES (:rsid, :cid, 'pg.pdf', :skey, 'application/pdf', 128, :sha, 'completed', :txt)"
+            ),
+            {
+                "rsid": resume_id,
+                "cid": cand_id,
+                "skey": f"pg_{resume_id.hex}.pdf",
+                "sha": uuid4().hex + uuid4().hex,
+                "txt": "Experience\n- Built Python APIs.\nSkills\nPython\nEducation\nB.S. CS",
+            },
+        )
+
+    Session = sessionmaker(bind=pg_engine, expire_on_commit=False)
+    with Session() as db:
+        run1 = ResumeAnalysisRun(
+            resume_id=resume_id,
+            initiated_by_user_id=user_id,
+            status=ResumeAnalysisStatus.QUEUED,
+            current_stage="queued",
+            attempt_number=1,
+        )
+        db.add(run1)
+        db.commit()
+
+        run2 = ResumeAnalysisRun(
+            resume_id=resume_id,
+            initiated_by_user_id=user_id,
+            status=ResumeAnalysisStatus.QUEUED,
+            current_stage="queued",
+            attempt_number=1,
+        )
+        db.add(run2)
+        with pytest.raises(IntegrityError):
+            db.commit()
+        db.rollback()
+
+        execute_analysis_run(run1.id, db=db)
+        db.refresh(run1)
+        assert run1.status == ResumeAnalysisStatus.COMPLETED
+
+        # Re-executing a completed run is a no-op and terminal state is immutable
+        execute_analysis_run(run1.id, db=db)
+        assert mark_run_failed_atomic(db, run1.id, failure_code="worker_timeout") is False
+        db.refresh(run1)
+        assert run1.status == ResumeAnalysisStatus.COMPLETED

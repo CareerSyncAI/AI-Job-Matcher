@@ -1,9 +1,10 @@
 import asyncio
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
+from sqlalchemy import and_, or_, update
 from sqlalchemy.orm import Session, selectinload
 
 from app.api.deps import get_recruiter_profile, require_roles
@@ -21,6 +22,7 @@ from app.models.entities import (
     User,
 )
 from app.models.enums import (
+    ApplicationStatus,
     AttentionReason,
     EvaluationStatus,
     JobStatus,
@@ -37,9 +39,9 @@ from app.schemas.applications import (
 from app.schemas.evaluations import (
     CandidateCardDTO,
     CandidateEvidenceItem,
-    sanitize_character_offsets,
     CandidateMatchResultsDTO,
     EvaluationRunSchema,
+    sanitize_character_offsets,
 )
 from app.schemas.resumes import ResumeResponse
 from app.services.application_status import (
@@ -56,9 +58,13 @@ from app.services.evaluation import (
 from app.services.experience_extractor import extract_experience_years_from_text
 from app.services.jobs import JobService
 from app.services.resumes import ResumeService
-from app.services.scoring import CoverageTier, Weights, candidate_card_rank_key
+from app.services.scoring import Weights, candidate_card_rank_key
 from app.services.taxonomy import taxonomy
-from app.services.text_extraction import DocumentSecurityError, ScannedDocumentError, extract_text_from_file
+from app.services.text_extraction import (
+    DocumentSecurityError,
+    ScannedDocumentError,
+    extract_text_from_file,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -73,6 +79,19 @@ def _candidate_for_user(db: Session, user: User) -> CandidateProfile:
 
 
 def _application_response(application: Application) -> ApplicationResponse:
+    job_title = None
+    company_name = None
+    location = None
+    is_job_closed = None
+
+    if application.job is not None:
+        job = application.job
+        job_title = job.title
+        location = job.location
+        is_job_closed = (job.status == JobStatus.CLOSED)
+        if job.recruiter is not None:
+            company_name = job.recruiter.organization_name
+
     return ApplicationResponse(
         id=application.id,
         job_id=application.job_id,
@@ -81,6 +100,10 @@ def _application_response(application: Application) -> ApplicationResponse:
         status=application.status,
         applied_at=application.applied_at,
         status_history=application.status_history,
+        job_title=job_title,
+        company_name=company_name,
+        location=location,
+        is_job_closed=is_job_closed,
     )
 
 
@@ -122,8 +145,13 @@ def apply_to_job(
             detail=f"Resume processing failed ({resume.needs_attention_reason.value if resume.needs_attention_reason else 'needs attention'}). Please re-upload a readable resume before applying.",
         )
     job = db.get(Job, job_id)
-    if not job or job.status is not JobStatus.OPEN:
+    if not job:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found.")
+    if job.status is not JobStatus.OPEN:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Job is closed for applications.",
+        )
     existing = db.query(Application).filter(Application.job_id == job_id, Application.candidate_id == candidate.id).one_or_none()
     if existing:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="An application already exists for this job.")
@@ -195,28 +223,53 @@ def _process_profile_resume_inline(resume_id: UUID, candidate_id: UUID) -> None:
     settings = get_settings()
     db = SessionLocal()
     try:
+        now = datetime.now(UTC)
+        stale_threshold = now - timedelta(seconds=max(settings.resume_extraction_timeout_seconds * 2, 120))
+        claim = db.execute(
+            update(Resume)
+            .where(
+                Resume.id == resume_id,
+                or_(
+                    Resume.processing_status.in_([ProcessingStatus.QUEUED, ProcessingStatus.UPLOADING]),
+                    and_(
+                        Resume.processing_status == ProcessingStatus.PROCESSING,
+                        Resume.updated_at < stale_threshold,
+                    ),
+                ),
+            )
+            .values(
+                processing_status=ProcessingStatus.PROCESSING,
+                updated_at=now,
+            )
+            .execution_options(synchronize_session=False)
+        )
+        db.commit()
+        if (claim.rowcount or 0) != 1:
+            existing = db.get(Resume, resume_id)
+            if existing:
+                logger.info(
+                    "Profile resume %s not available for processing claim (status: %s); skipping duplicate execution.",
+                    resume_id,
+                    existing.processing_status,
+                )
+            return
+
         resume = db.get(Resume, resume_id)
         candidate = db.get(CandidateProfile, candidate_id)
         if not resume or not candidate:
             logger.error("Resume %s or Candidate %s missing for profile processing", resume_id, candidate_id)
             return
 
-        if resume.processing_status == ProcessingStatus.NEEDS_ATTENTION:
-            logger.warning(
-                "Profile resume %s is already marked %s; aborting inline processing.",
-                resume_id,
-                resume.processing_status,
+        from app.services.storage import StoragePathError, resolve_safe_storage_path
+
+        try:
+            file_path = resolve_safe_storage_path(
+                resume.storage_key,
+                upload_directory=settings.upload_directory,
+                require_file=True,
             )
-            return
-
-        resume.processing_status = ProcessingStatus.PROCESSING
-        db.commit()
-
-        root = settings.upload_directory.expanduser().resolve()
-        file_path = (root / resume.storage_key).resolve()
-
-        if not file_path.exists():
-            logger.error("Profile resume file missing on disk for resume %s (storage_key: %s)", resume.id, resume.storage_key)
+        except (StoragePathError, FileNotFoundError) as path_err:
+            logger.error("Profile resume file invalid/missing on disk for resume %s: %s", resume.id, path_err)
             resume.processing_status = ProcessingStatus.NEEDS_ATTENTION
             resume.needs_attention_reason = AttentionReason.FILE_CORRUPTED
             db.commit()
@@ -394,9 +447,65 @@ def list_my_applications(
 ) -> list[ApplicationResponse]:
     candidate = _candidate_for_user(db, current_user)
     applications = (
-        db.query(Application).filter(Application.candidate_id == candidate.id).order_by(Application.applied_at.desc()).all()
+        db.query(Application)
+        .options(
+            selectinload(Application.status_history),
+            selectinload(Application.job).selectinload(Job.recruiter),
+        )
+        .filter(Application.candidate_id == candidate.id)
+        .order_by(Application.applied_at.desc())
+        .all()
     )
     return [_application_response(application) for application in applications]
+
+
+@router.post("/applications/{application_id}/withdraw", response_model=ApplicationResponse)
+def withdraw_application(
+    application_id: UUID,
+    request: Request,
+    current_user: User = Depends(require_roles(UserRole.CANDIDATE)),
+    db: Session = Depends(get_db),
+) -> ApplicationResponse:
+    candidate = _candidate_for_user(db, current_user)
+    application = (
+        db.query(Application)
+        .options(
+            selectinload(Application.status_history),
+            selectinload(Application.job).selectinload(Job.recruiter),
+        )
+        .filter(Application.id == application_id, Application.candidate_id == candidate.id)
+        .with_for_update()
+        .one_or_none()
+    )
+    if not application:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Application not found.")
+
+    if not can_transition_application_status(application.status, ApplicationStatus.WITHDRAWN):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Cannot withdraw application with status '{application.status.value}'.",
+        )
+
+    previous_status = application.status
+    record_application_status_change(
+        db,
+        application,
+        from_status=previous_status,
+        to_status=ApplicationStatus.WITHDRAWN,
+        changed_by_user_id=current_user.id,
+    )
+    record_audit_event(
+        db,
+        action="application_withdrawn",
+        resource_type="application",
+        actor_user_id=current_user.id,
+        resource_id=application.id,
+        request_id=getattr(request.state, "request_id", None),
+        metadata={"from_status": previous_status.value, "to_status": ApplicationStatus.WITHDRAWN.value},
+    )
+    db.commit()
+    db.refresh(application)
+    return _application_response(application)
 
 
 @router.get(
@@ -425,7 +534,7 @@ def candidate_match_results(
         .filter(Application.id == application_id, Application.candidate_id == candidate.id)
         .one_or_none()
     )
-    if not application:
+    if not application or not application.job:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Application not found.")
 
     all_runs = sorted(
@@ -693,7 +802,7 @@ def update_application_status(
         .with_for_update()
         .one_or_none()
     )
-    if not application:
+    if not application or not application.job:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Application not found.")
     JobService.owned_job(db, job_id=application.job_id, recruiter_id=recruiter.id)
     if not can_transition_application_status(application.status, payload.status):
@@ -732,7 +841,7 @@ def add_recruiter_note(
     db: Session = Depends(get_db),
 ) -> RecruiterNoteResponse:
     application = db.get(Application, application_id)
-    if not application:
+    if not application or not application.job:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Application not found.")
     JobService.owned_job(db, job_id=application.job_id, recruiter_id=recruiter.id)
     note = RecruiterNote(application_id=application.id, recruiter_id=recruiter.id, body=payload.body)
@@ -765,6 +874,9 @@ def list_job_candidates(
             selectinload(Application.job).selectinload(Job.skills),
             selectinload(Application.candidate),
             selectinload(Application.resume),
+            selectinload(Application.evaluation_runs).selectinload(EvaluationRun.match_result).selectinload(MatchResult.evaluated_skills),
+            selectinload(Application.evaluation_runs).selectinload(EvaluationRun.match_result).selectinload(MatchResult.evidence_claims),
+            selectinload(Application.notes),
         )
         .filter(Application.job_id == job_id)
         .all()
@@ -793,6 +905,9 @@ def get_job_candidate_detail(
             selectinload(Application.job).selectinload(Job.skills),
             selectinload(Application.candidate),
             selectinload(Application.resume),
+            selectinload(Application.evaluation_runs).selectinload(EvaluationRun.match_result).selectinload(MatchResult.evaluated_skills),
+            selectinload(Application.evaluation_runs).selectinload(EvaluationRun.match_result).selectinload(MatchResult.evidence_claims),
+            selectinload(Application.notes),
         )
         .filter(Application.job_id == job_id, Application.candidate_id == candidate_id)
         .one_or_none()

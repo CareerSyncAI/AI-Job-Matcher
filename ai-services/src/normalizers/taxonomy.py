@@ -103,6 +103,7 @@ CANONICAL_SKILLS: dict[str, tuple[str, list[str]]] = {
     "Grafana": (DOMAINS["DEVOPS"], ["grafana"]),
     
     # AI & Machine Learning
+    "Machine Learning": (DOMAINS["AIML"], ["machine learning"]),
     "PyTorch": (DOMAINS["AIML"], ["pytorch", "torch"]),
     "TensorFlow": (DOMAINS["AIML"], ["tensorflow", "tf"]),
     "Scikit-Learn": (DOMAINS["AIML"], ["scikit-learn", "sklearn", "scikit learn"]),
@@ -134,6 +135,8 @@ CANONICAL_SKILLS: dict[str, tuple[str, list[str]]] = {
     "Active Directory": (DOMAINS["DEVOPS"], ["active directory", "azure ad", "ad ds"]),
     "Networking": (DOMAINS["SECURITY"], ["networking", "network design", "tcp/ip", "dns", "dhcp", "vpn"]),
     "Cybersecurity": (DOMAINS["SECURITY"], ["cybersecurity", "cyber security", "information security", "infosec", "vulnerability management", "information assurance"]),
+    "Data Loss Prevention": (DOMAINS["SECURITY"], ["data loss prevention", "dlp"]),
+    "SIEM": (DOMAINS["SECURITY"], ["siem", "security information and event management"]),
     "PowerShell": (DOMAINS["DEVOPS"], ["powershell", "posh"]),
     "Bash": (DOMAINS["DEVOPS"], ["bash", "shell scripting", "shell script"]),
     "Virtualization": (DOMAINS["DEVOPS"], ["virtualization", "vmware", "hyper-v", "esxi", "vsphere"]),
@@ -196,6 +199,26 @@ CANONICAL_SKILLS: dict[str, tuple[str, list[str]]] = {
     "Social Media Marketing": (DOMAINS["MARKETING"], ["social media marketing", "social media campaigns"]),
 }
 
+# Requirement evidence keeps named tools and languages separate where the entity
+# taxonomy groups them under a platform. Each tuple starts with its evidence key.
+_REQUIREMENT_TOOL_NAMES = (
+    ("S3", "Amazon S3", "AWS S3"),
+    ("EC2", "Amazon EC2", "AWS EC2"),
+    ("AWS Lambda", "Amazon Lambda", "Lambda"),
+    ("C#", "CSharp", "C-Sharp"),
+    (".NET", "Dotnet"),
+    (".NET Core",),
+    (".NET Framework",),
+    ("ASP.NET",),
+    ("ASP.NET Core",),
+    (".NET 6",),
+    (".NET 7",),
+    (".NET 8",),
+)
+REQUIREMENT_TOOL_ALIASES = {
+    alias.casefold(): names for names in _REQUIREMENT_TOOL_NAMES for alias in names
+}
+
 # Reverse index: alias_lower -> (canonical_name, category)
 ALIAS_LOOKUP: dict[str, tuple[str, str]] = {}
 for canonical, (category, aliases) in CANONICAL_SKILLS.items():
@@ -205,8 +228,9 @@ for canonical, (category, aliases) in CANONICAL_SKILLS.items():
 
 # Disambiguation list for short/ambiguous skill tokens that require strict word boundary or context
 AMBIGUOUS_SKILLS = {
+    "airflow": {"contexts": ["apache airflow", "dag", "dags", "orchestration", "workflows", "data pipeline", "data pipelines", "file transfers", "scheduler"]},
     "c": {"contexts": ["c/c++", "c language", "c programming", "ansi c", "embedded c", "c / c++", "c/cpp", "c, c++", "c++ / c", "pure c", "c and c++", "c & c++", "c/embedded", "languages: c", "language: c"]},
-    "go": {"contexts": ["golang", "go language", "go lang", "go /", "/ go", "python, go", "go, python", "backend in go", "wrote in go", "written in go", "built in go", "services in go", "go microservices", "go routines", "go developer", "go backend", "languages: go", "language: go", ", go", "go,", "go |"]},
+    "go": {"contexts": ["golang", "go language", "go lang", "go /", "/ go", "python, go", "go, python", "backend in go", "wrote in go", "written in go", "built in go", "services in go", "in go", "with go", "using go", "go services", "go apis", "go worker", "go microservices", "go routines", "go developer", "go backend", "languages: go", "language: go", ", go", "go,", "go |"]},
     "r": {"contexts": ["r programming", "r language", "r/python", "python/r", "r studio", "rstudio", "data science", "statistics", "statistical"]},
     "spring": {"contexts": ["spring boot", "spring framework", "java spring", "spring mvc", "spring cloud", "spring data", "spring security"]},
     "node": {"contexts": ["node.js", "nodejs", "node js", "node/express", "express/node", "express", "express.js", "expressjs", "node/react", "react/node", "node developer", "node backend", "npm", "javascript", "typescript", "fullstack", "full stack", "mean stack", "mern stack"]},

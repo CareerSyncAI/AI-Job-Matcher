@@ -1,253 +1,125 @@
-# CareerSync AI — Automated Recruitment Intelligence & Candidate Ranking
+# CareerSync AI
 
-<div align="center">
+CareerSync AI is a fifth-semester System Development Project (SGP) for Computer Engineering at CHARUSAT. It helps candidates understand their resumes and track applications, and helps recruiters manage requisitions and review evidence for job requirements.
 
-[![Python 3.11](https://img.shields.io/badge/python-3.11-blue.svg)](https://www.python.org/downloads/release/python-3110/)
-[![Next.js 16](https://img.shields.io/badge/next.js-16.0-black.svg)](https://nextjs.org/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.110+-009688.svg)](https://fastapi.tiangolo.com)
-[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-336791.svg)](https://www.postgresql.org/)
-[![CI](https://github.com/CareerSyncAI/AI-Job-Matcher/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/CareerSyncAI/AI-Job-Matcher/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+| Candidate workspace | Recruiter workspace |
+| --- | --- |
+| Upload, switch and manage resumes in AI Resume Studio. Review ATS findings and personalized job recommendations. Apply, track progress, inspect match results and withdraw eligible applications. | Draft, publish and manage job requisitions. Set required and preferred skills, review ranked applicant evidence and update the application pipeline. |
 
-**An explainable, deterministic recruitment intelligence platform pairing rule-grounded candidate evaluation with pluggable neural semantic search.**
+## Architecture
 
-[Quick Start](#-quick-start) • [Architecture](docs/ARCHITECTURE.md) • [API Specs](docs/API.md) • [Database](docs/DATABASE.md) • [ADR-001](docs/decisions/ADR-001-embedding-and-ranking-architecture.md) • [Security Register](docs/audits/SECURITY_AND_QUALITY_REGISTER.md) • [Documentation Hub](docs/README.md)
+The Next.js 16 and React 19 frontend uses TypeScript and Tailwind CSS. It calls a Python 3.11 FastAPI backend on port 8000. The backend owns authentication, role and resource authorization, resume storage, and deterministic evaluation. SQLAlchemy and Alembic manage PostgreSQL 16. A separate FastAPI AI service on port 8001 provides PDF/DOCX parsing, entity extraction and a CPU similarity diagnostic. Redis and Celery are optional for worker-backed processing.
 
-</div>
+Resume Studio starts a backend analysis run for the selected resume. The backend extracts text, computes heuristic ATS findings and stores the result for the UI to retrieve. Job matching evaluates required and preferred skills, experience, education and lexical similarity. Recruiter ordering uses deterministic required-skill coverage and weighted scoring. MiniLM provides a separate similarity diagnostic for human review. [System and data flow](docs/ARCHITECTURE.md)
 
----
+## Integration verification
 
-## 📌 Executive Overview
+The verified integration commit is `56f2ed613c2721833262fe25b661ba64f313d2f8`. It includes AI31 at `454c1284fe8495efd441d3bfa1d3f8612ecfbeac`. All six jobs passed in GitHub Actions workflow **CI**, run **46253685590**. The run checked out PR #13's generated merge commit `14137497c736fd59b4d19135dfe26a9ba4ce3652`.
 
-Modern recruitment systems frequently suffer from two opposing failure modes: brittle keyword filters that reject qualified candidates for phrasing differences, and generative "black-box" AI tools that hallucinate candidate qualifications and introduce undetectable bias.
+The successful jobs were Backend Tests on Ubuntu and Windows, AI Services Tests, Frontend Build & Type Check, PostgreSQL + pgvector Integration & Migrations, and Data Ingestion Tests. The main-branch release awaits explicit approval. [GitHub Actions run](https://github.com/CareerSyncAI/AI-Job-Matcher/actions/runs/46253685590)
 
-**CareerSync AI** resolves this dilemma with an **explainable, multi-factor ranking architecture**:
-1. **Deterministic Multi-Factor Scoring**: Candidate match scores are computed using transparent weighted scoring ($S_{\text{skills}}$, $S_{\text{exp}}$, $S_{\text{edu}}$, $S_{\text{sem}}$) where every claim is strictly grounded in verifiable resume text.
-2. **"Uncertainty-First" Tier Ordering**: Missing mentions in resumes are classified as `not_detected` (Tier 2) rather than penalizing them as confirmed disqualifications (`gap`, Tier 3).
-3. **Pluggable Dual-Engine Semantic Analysis**: Supports both a zero-dependency deterministic sublinear TF-Cosine baseline and a dense vector contextual embedding matcher (`sentence-transformers/all-MiniLM-L6-v2`) with explicit fallback guarantees.
-4. **Verbatim Evidence Anchoring**: Zero hallucinated competencies. Every matched skill references exact character offsets and verbatim document quotes.
-5. **Candidate Privacy & Identity Protection**: Recruiter uploads cannot mutate or hijack registered candidate accounts, and internal scoring weights are strictly redacted from candidates.
+## Local setup
 
-> **Evaluation Transparency Notice**: CareerSync AI provides deterministic decision support for human recruiters. It does not replace human recruiter judgment and does not output automated hiring decisions or "hire probabilities."
+Use Python 3.11, Node.js 20.9+ with npm, and Docker with the Compose plugin. Run the following steps from the repository root, using a separate terminal for each service.
 
----
+### 1. PostgreSQL and migrations
 
-## 🏛️ System Architecture
-
-```mermaid
-flowchart TD
-    subgraph Client ["Client Layer"]
-        Web["Next.js 16 Web Dashboard\n(App Router + Tailwind CSS v4)"]
-    end
-
-    subgraph BackendGateway ["Backend Core (Port 8000)"]
-        API["FastAPI Modular Monolith\n(Auth, RBAC, Jobs, Applications, Resumes)"]
-        ScoringEngine["Deterministic Scoring Engine\n(Skills + Exp + Edu + Semantic Weights)"]
-        Storage["Storage Boundary\n(UUID-isolated secure file store)"]
-    end
-
-    subgraph DataLayer ["Data & Persistence"]
-        PG[("PostgreSQL 16\n(Relational Schema; pgvector deferred)")]
-        Redis[("Redis 7 (Optional)\n(Session & Celery Queue; inline default)")]
-    end
-
-    subgraph AIService ["AI Microservice (Port 8001)"]
-        AIAPI["FastAPI AI Service\n(X-AI-Service-Key Auth)"]
-        Extractor["Document Text Extractor\n(PDF/DOCX Signature Validation)"]
-        MatcherFacade["Pluggable Semantic Facade\n(Contract v1.1.0)"]
-        BaselineEngine["TF-Cosine Baseline Engine\n(Deterministic 1 + ln(tf))"]
-        EmbeddingEngine["SentenceEmbeddingMatcher\n(all-MiniLM-L6-v2 @ 1110a24)"]
-    end
-
-    Web -->|"REST / JSON + JWT"| API
-    API -->|"Async SQLAlchemy 2.x"| PG
-    API -->|"Token Revocation & Queues"| Redis
-    API -->|"Secure File Write"| Storage
-    API -->|"Internal HTTP (API Key)"| AIAPI
-
-    AIAPI --> Extractor
-    AIAPI --> MatcherFacade
-    MatcherFacade -->|"Default Engine"| BaselineEngine
-    MatcherFacade -->|"Configured / Neural"| EmbeddingEngine
-    EmbeddingEngine -.->|"Fallback on Error"| BaselineEngine
-    ScoringEngine -->|"Aggregate Multi-Factor"| PG
+```sh
+docker compose up -d postgres
+docker compose ps postgres
 ```
 
----
+Wait for PostgreSQL to report healthy. Compose uses the PostgreSQL 16 image with pgvector. Use the disposable local database configured in `docker-compose.yml`, or supply a dedicated PostgreSQL 16 database with pgvector installed. The first migration enables the `vector` extension. On a managed database, arrange extension creation with the database administrator if the migration role lacks permission. [Database reference](docs/DATABASE.md)
 
-## 🧠 Pluggable Similarity Engines (v1.1.0)
+### 2. Backend
 
-CareerSync AI decouples semantic analysis into a modular engine facade complying with **API Contract v1.1.0**:
-
-| Dimension | Deterministic Baseline (`baseline`) | Dense Vector Embedding (`embedding`) |
-| :--- | :--- | :--- |
-| **Model** | Sublinear TF-Cosine ($1 + \ln(\text{tf})$) | `sentence-transformers/all-MiniLM-L6-v2` |
-| **Immutable Revision** | N/A (Algorithmic / Code) | `1110a243fdf4706b3f48f1d95db1a4f5529b4d41` |
-| **Vector Dimension** | Vocabulary size (sparse) | 384 dimensions (dense) |
-| **Inference Latency** | < 1 ms (instantaneous) | ~40 ms (warm CPU inference) |
-| **Cold-Start Time** | 0.0 seconds | ~7 seconds (one-time thread-safe load) |
-| **External Dependencies**| Zero external ML libraries | PyTorch + sentence-transformers |
-| **Chunking Strategy** | Full-document token boundaries | Section-aware bounded (≤ 500 chars) |
-| **Failure Mode** | Pure deterministic math | Automatic fallback to `baseline` |
-| **Production Default** | **Active (Default)** | Selectable via `SEMANTIC_MATCHER` |
-
-### Uncalibrated Decision Support & Production Ranking Separation
-- **Production Recruiter Ranking**: In the live application, candidate ranking in the recruiter dashboard is computed **100% deterministically** by `DeterministicEvaluationEngine` using canonical taxonomy extractions and the `SublinearTFCosineMatcher` ($1 + \ln(\text{tf})$).
-- **AI Microservice Semantic Scores**: The neural dense vector model (`all-MiniLM-L6-v2`) in `ai-services` is currently a standalone semantic inference service under Contract v1.1.0 providing **diagnostic and exploratory** semantic similarity scores. It does **not** currently override the backend's deterministic recruiter ranking.
-- **Uncalibrated Signal**: The similarity API returns `raw_similarity` as mathematical cosine similarity $[-1.0, 1.0]$. It is an uncalibrated decision-support signal, **never** a hiring probability or candidate confidence score.
-
----
-
-## 📊 Exploratory Semantic Similarity Benchmark
-
-The AI microservice includes a curated 30-pair comparative evaluation benchmark (`ai-services/fixtures/evaluation/evaluation_benchmark.json`) partitioned into balanced `dev` (15 pairs) and `held_out_test` (15 pairs) splits across 8 role families.
-
-> **Important Scope & Methodology Note**: This benchmark measures **pairwise ordinal consistency** across isolated text pairs (evaluating whether a known more-relevant candidate-job pair receives a higher similarity score than a less-relevant pair). It is an exploratory semantic similarity metric on a 30-pair sample; it is **not** an evaluation of multi-candidate job ranking quality across real recruiter applicant pools.
-
-| Evaluation Metric | Baseline (TF-Cosine) | Embedding (all-MiniLM-L6-v2) | Context / Notes |
-| :--- | :---: | :---: | :--- |
-| **Held-Out Pairwise Consistency** | 85.71% | **94.81%** | 15-pair held-out split (evaluating relative ordering) |
-| **Overall Pairwise Consistency** | 86.69% | **94.16%** | 30-pair combined benchmark |
-| **Held-Out Spearman Rho** | **0.8946** | 0.8892 | Rank correlation against ordinal tiers |
-| **Overall Spearman Rho** | 0.8508 | **0.8793** | Combined 30 pairs |
-| **Warm Inference Latency (Mean)** | **0.06 ms** | 24.51 ms | CPU inference latency |
-| **Negative Control Score** | 4.28 / 100 | 24.20 / 100 | Mean score on adversarial negative pairs |
-
----
-
-## 📂 Repository Layout
-
-```text
-AI-Job-Matcher/
-├── .github/
-│   └── workflows/ci.yml           # Automated CI pipeline (lint, test, build, postgres)
-├── ai-services/                   # FastAPI AI microservice (Port 8001, Contract v1.1.0)
-│   ├── fixtures/evaluation/       # Curated 30-pair comparative evaluation benchmark
-│   ├── src/                       # Text parsers, entity extractors, similarity engines
-│   ├── tests/                     # 51 passing Pytest tests (security, contracts, parsers)
-│   └── evaluate_similarity_models.py # Comparative benchmark runner
-├── backend/                       # FastAPI backend monolith (Port 8000)
-│   ├── alembic/                   # PostgreSQL schema migrations (single linear head)
-│   ├── app/                       # Auth, domain routes, deterministic evaluation engine
-│   ├── tests/                     # 98 passing Pytest tests (87% coverage across app)
-│   └── pyproject.toml             # Python configuration (Ruff, Pytest, Coverage)
-├── frontend/                      # Next.js 16 web application (Port 3000)
-│   ├── src/app/                   # App Router (Recruiter dashboard, Candidate portal)
-│   ├── src/components/            # Design system, scorecards, pipeline Kanban
-│   └── package.json               # Next.js 16, React 19, Tailwind CSS v4
-├── docs/                          # Authoritative technical documentation
-│   ├── ARCHITECTURE.md            # Topology, domain flows, and security boundaries
-│   ├── API.md                     # FastAPI v1 endpoints and schema specifications
-│   ├── DATABASE.md                # PostgreSQL relational schema (15 tables) and migrations
-│   ├── ai-service-contract.md     # Authoritative Contract v1.1.0 specification
-│   ├── DATASETS_AND_TAXONOMY.md   # Dataset manifest, licensing, and ESCO taxonomy
-│   ├── DESIGN_SYSTEM.md           # Hybrid Glassmorphism tokens and UI guidelines
-│   ├── PROJECT_STATUS.md          # Completed milestones and active roadmap
-│   ├── decisions/                 # Architectural Decision Records (ADR-001)
-│   ├── audits/                    # Security register, viva evidence, and audit reports
-│   └── archive/                   # Point-in-time historical audits, handoffs, and prompts
-├── run_careersync.bat             # Concurrent multi-service local Windows launcher
-└── README.md                      # Project overview and quick start guide
-```
-
----
-
-## 🚀 Quick Start
-
-### Option A: Automated 1-Click Launcher (Windows)
-
-For local development on Windows, double-click or run:
-```cmd
-run_careersync.bat
-```
-This launcher checks virtual environments, cleans lingering port allocations, launches the FastAPI backend and Next.js frontend in dedicated terminals, and opens `http://localhost:3000` in your default browser.
-
----
-
-### Option B: Manual Setup
-
-#### 1. Start Database Services
-```bash
-docker compose up -d postgres redis
-```
-
-#### 2. Start Backend API (Port 8000)
-```bash
+```sh
 cd backend
 python -m venv .venv
-source .venv/bin/activate  # On Windows: .venv\Scripts\activate
-pip install -r requirements.txt
+source .venv/bin/activate
+python -m pip install -r requirements.txt
 cp .env.example .env
-alembic upgrade head
-uvicorn app.main:app --port 8000 --reload
 ```
 
-#### 3. Start AI Microservice (Port 8001)
-```bash
+On Windows PowerShell use `.\.venv\Scripts\Activate.ps1` and `Copy-Item .env.example .env` in place of `source` and `cp`. Edit `backend/.env` before migrating.
+
+| Setting | Local demo value or purpose |
+| --- | --- |
+| `CAREERSYNC_ENVIRONMENT` | `development` |
+| `CAREERSYNC_DATABASE_URL` | Replace the example SQLite URL with `postgresql+psycopg://<db-user>:<db-password>@localhost:5432/<db-name>`. Substitute the values from the local Compose configuration or your disposable database. |
+| `CAREERSYNC_JWT_SECRET` | Generate a private random value of at least 32 characters. Use `python -c "import secrets; print(secrets.token_urlsafe(48))"` locally. |
+| `CAREERSYNC_AI_SERVICE_URL` and `CAREERSYNC_AI_SERVICE_API_KEY` | Use `http://localhost:8001` and a private local key shared with the AI service. |
+| `CAREERSYNC_CORS_ORIGINS` | Include the exact frontend origin. The example includes `http://localhost:3000` and `http://127.0.0.1:3000`. |
+| `CAREERSYNC_UPLOAD_DIRECTORY` | Use a writable directory for demo uploads. Relative paths resolve from `backend/`. |
+| `CAREERSYNC_SECURE_COOKIES`, `CAREERSYNC_ENABLE_WORKER` and `CAREERSYNC_AUTO_SEED_DEMO_DATA` | Use `false` for local HTTP, default processing, and explicit demo setup. Redis is optional for this walkthrough. |
+
+Keep `.env` and generated values local. For the PostgreSQL submission demo, use the configured database for both migration and runtime.
+
+```sh
+python -m alembic upgrade head
+python -m alembic current
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+The expected migration head is `0007_add_withdrawn_status`.
+
+### 3. AI service
+
+```sh
 cd ai-services
 python -m venv .venv
-source .venv/bin/activate  # On Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-python smoke_test_embedding.py  # Verifies local CPU inference
-uvicorn src.api.app:app --port 8001 --reload
+source .venv/bin/activate
+python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+python -m pip install -r requirements.txt
+export AI_SERVICE_API_KEY='<same private local key as the backend>'
+python -m uvicorn src.api.app:app --host 127.0.0.1 --port 8001
 ```
 
-#### 4. Start Frontend Web Dashboard (Port 3000)
-```bash
+In PowerShell use `.\.venv\Scripts\Activate.ps1` and `$env:AI_SERVICE_API_KEY = '<same private local key as the backend>'`. The default `baseline` matcher works without model files. Dense diagnostics require a locally cached pinned MiniLM revision and fall back to lexical scoring if initialization or inference fails with fallback enabled. [AI service and optional model setup](ai-services/README.md)
+
+### 4. Frontend
+
+```sh
 cd frontend
-npm install
+npm ci
 npm run dev
 ```
-Open [http://localhost:3000](http://localhost:3000) in your browser.
 
----
+Open [CareerSync AI](http://localhost:3000). The frontend defaults to `http://localhost:8000/api/v1`. For a different API address, set `NEXT_PUBLIC_API_URL` in `frontend/.env.local` and keep the frontend origin in the backend CORS list. Use one hostname consistently for the browser and web API for local authentication cookies. Verify the backend at [Swagger](http://localhost:8000/docs) and the AI service at [health](http://localhost:8001/health). AI-service health alone does not establish model readiness.
 
-## 🧪 Testing & Verification
+## Live smoke-test evidence
 
-The repository enforces automated verification gates across all service layers (tested locally and verified in GitHub Actions CI):
+The integration smoke report covers `56f2ed6` in an isolated Windows development environment with synthetic data. The backend used a disposable SQLite database with `CAREERSYNC_ENABLE_WORKER=false`. The hosted PostgreSQL + pgvector job separately verified the PostgreSQL migration lifecycle.
 
-```bash
-# 1. Backend Verification (98 unit/API tests + 5 live PostgreSQL migration tests)
-cd backend
-ruff check .
-npx pyright --pythonpath .venv/Scripts/python.exe app
-pytest -v
+| Method | Observed result |
+| --- | --- |
+| Authenticated API workflows | Both services answered health checks. Role violations returned 403. Recruiter job creation and required/preferred flags, synthetic PDF upload and analysis, ATS results, active resume switching and deletion, job discovery and recommendations, and candidate application creation passed. |
+| Authenticated application status workflows | Withdrawal returned 200 and status `withdrawn`. Recruiter progression of the withdrawn application returned 409. A separate active application progressed through review, shortlist and interviewing, with the transitions in its history. |
+| Headless Chrome via Playwright | Navigation covered Home, Login, Job Matches, My Applications and Resume Studio with zero reported page crashes or unhandled console runtime errors. |
 
-# 2. AI Services Verification (51 unit, contract, and document security tests)
-cd ai-services
-ruff check .
-npx pyright --pythonpath .venv/Scripts/python.exe src
-pytest -v
+The authenticated API checks covered the workflows above. Headless navigation covered page loading. The smoke report confirms application creation and linkage. The checklist below also covers interactive match-results inspection and the remaining manual UI assertions.
 
-# 3. Comparative Similarity Benchmark Harness (30-pair empirical benchmark)
-cd ai-services
-python evaluate_similarity_models.py
+## Submission demo and manual smoke checklist
 
-# 4. Frontend Verification (Lint, TypeScript, Knip, Security Audit, & Build)
-cd frontend
-npm run lint          # ESLint check (0 errors)
-npx tsc --noEmit      # TypeScript compiler validation (0 errors)
-npm audit             # Dependency vulnerability scan (0 vulnerabilities)
-npm run build         # Next.js 16 production build (all 14 static routes prerendered)
-```
+Start with an empty disposable local database and register separate candidate and recruiter accounts using private test credentials. Prepare two distinct synthetic PDFs or DOCX files with searchable text and no personal data. For optional prepopulated jobs and applicants, run `python seed.py` from the backend virtual environment after migrations and only against the disposable database. The script writes predictable demo users using a shared password, so keep auto-seeding off and the environment local. Seeded applicant rows contain synthetic text and are unsuitable for file upload/download checks.
 
----
+Run both journeys in separate browser profiles and record pass or fail per item. Use two open jobs so one application can remain available for recruiter progression after the other is withdrawn.
 
-## 🔒 Security & Privacy Principles
+- [ ] **Authentication and roles** — Sign in as each user. Verify role-specific navigation, inaccessible routes for the other role, and logout. Check that a recruiter cannot manage another recruiter's job or applications.
+- [ ] **Recruiter job management** — Open **Job Requisitions**. Create and edit a draft, add at least one required skill and one preferred skill, and publish it. Verify the draft was private and the published job appears in the candidate's **Job Matches** directory. Keep a second open job for withdrawal. Close a demo job after the remaining checks.
+- [ ] **Candidate upload and analysis** — Open **AI Resume Studio**. Upload a searchable synthetic PDF or DOCX and select **Start AI Analysis**. Verify the run reaches a terminal state and successful results show ATS findings and extracted skills from the uploaded document.
+- [ ] **Resume switching and deletion** — Upload a second distinct document and switch the active resume in the archive. Check the selected analysis and application resume. Delete the unlinked document and confirm the archive and active selection remain usable. After submitting an application, verify deletion of its linked resume is blocked.
+- [ ] **ATS results and recommendations** — Inspect the ATS section findings and recommendations against the selected resume. Open **Job Matches** and check recommendations after analysis. An empty or unavailable state should explain the missing prerequisite or lack of suitable jobs.
+- [ ] **Candidate application and withdrawal** — Apply to both open jobs using an eligible resume. Verify both records in **My Applications**. Choose **Withdraw** and confirm on one active application. Refresh the **Archived** view and verify the **Withdrawn** status and history.
+- [ ] **Match results and skill presentation** — Open **View Match Results** for the retained application when evaluation is available. Check the score, evidence and its freshness. Required and preferred labels should agree with the requisition. Missing preferred skills should not reduce displayed required coverage, and transferable or unverified evidence needs a distinct explanation. Candidate views should omit recruiter-only notes and weights.
+- [ ] **Recruiter applicant progression** — Open **Applicant Pipeline** for the retained job. Move the application from Applied to Reviewed (under review) and then Shortlisted. Verify each recorded transition in the candidate's history and check that the withdrawn application remains terminal.
 
-- **Zero-Storage Parsing**: Uploaded files undergo SHA-256 deduplication and are stored outside public web roots with UUID keys.
-- **Argon2id Hashing**: Passwords hashed with high memory/time costs.
-- **Strict Role-Based Access Control**:
-  - Internal scoring weights and draft job details are accessible only by the owning recruiter.
-  - Recruiter resume uploads matching existing candidate accounts are isolated to prevent profile hijacking.
-- **Verbatim Evidence Anchoring**: Match explanations quote exact document character offsets, preventing generative hallucination.
+## Evaluation evidence and limitations
 
----
+The recorded AI25 development slice used 15 synthetic resumes across five requisitions. Focal skill extraction and exact evidence classification each improved from **12/15 to 15/15**. On that slice, lexical and MiniLM ordered **5/10 and 6/10** topical pairs. Both scored **5/5** after applying the same mandatory-evidence gate. The inputs are small synthetic regression examples with no independent hiring outcomes. The results describe the AI service and do not establish real-applicant accuracy, ranking quality or hosted CI status. [AI25 results and method](ai-services/benchmarks/ai21-ai25-checkpoint.md)
 
-## 👥 Authors & Academic Credits
+- Image-only PDFs require a searchable text layer or external OCR. Layout and extraction quality vary with document structure.
+- ATS scores are heuristic. Match scores are compatibility indices. Missing mentions, ambiguous qualifications, and unverified claims need human review.
+- PostgreSQL migrations create a pgvector table for future use. The current ranking path uses lexical similarity.
 
-Developed as the **5th Semester System Development Project (SGP)** for Computer Engineering.
-
-- **Institution**: Charotar University of Science and Technology (CHARUSAT)
-- **Project Repository**: [`CareerSyncAI/AI-Job-Matcher`](https://github.com/CareerSyncAI/AI-Job-Matcher)
-- **Academic Decks**: Available in [`docs/presentations/`](docs/presentations/)
+The checklist is for operators repeating the demo. The observed smoke coverage is recorded above. [Documentation index](docs/README.md) · [Academic decks](docs/presentations/)

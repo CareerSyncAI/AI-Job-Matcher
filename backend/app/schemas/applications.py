@@ -35,6 +35,10 @@ class ApplicationResponse(APIModel):
     status: ApplicationStatus
     applied_at: datetime
     status_history: list[ApplicationStatusHistoryResponse] = Field(default_factory=list)
+    job_title: str | None = None
+    company_name: str | None = None
+    location: str | None = None
+    is_job_closed: bool | None = None
 
 
 class CandidateLeaderboardItem(APIModel):

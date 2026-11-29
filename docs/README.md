@@ -4,6 +4,8 @@ Welcome to the documentation repository for **CareerSync AI**. This documentatio
 
 ---
 
+For the submission build, start with the [local setup](../README.md#local-setup) and [manual smoke checklist](../README.md#submission-demo-and-manual-smoke-checklist). See [integration verification](../README.md#integration-verification) for the six-job CI result. The audit evidence below describes earlier checkpoints.
+
 ## 1. Technical Reference & Specifications
 
 Authoritative technical specifications describing system contracts, APIs, schemas, and datasets:
@@ -12,7 +14,7 @@ Authoritative technical specifications describing system contracts, APIs, schema
 | :--- | :--- | :--- |
 | **[`ARCHITECTURE.md`](ARCHITECTURE.md)** | Runtime shape, domain flow, security boundaries, and deterministic ranking invariants | System Architects & Developers |
 | **[`API.md`](API.md)** | Complete FastAPI v1 endpoints, request/response models, auth tokens, and error envelopes | Frontend & API Engineers |
-| **[`DATABASE.md`](DATABASE.md)** | PostgreSQL relational schema (15 tables), Alembic migrations, constraints, and pgvector state | Database & Backend Engineers |
+| **[`DATABASE.md`](DATABASE.md)** | PostgreSQL schema, Alembic migrations, constraints, and pgvector state | Database & Backend Engineers |
 | **[`ai-service-contract.md`](ai-service-contract.md)** | Contract v1.1.0 specification for AI microservice parsers and similarity APIs | AI/ML & Integration Engineers |
 | **[`DATASETS_AND_TAXONOMY.md`](DATASETS_AND_TAXONOMY.md)** | Approved vs rejected datasets, ESCO taxonomy provenance, and licensing audit | Data & Evaluation Engineers |
 | **[`DESIGN_SYSTEM.md`](DESIGN_SYSTEM.md)** | Hybrid Glassmorphism, tri-theme palette, design tokens, and icon kit | Frontend & UI/UX Engineers |

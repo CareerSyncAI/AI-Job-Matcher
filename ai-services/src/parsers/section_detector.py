@@ -26,17 +26,17 @@ SECTION_ALIASES = {
         "work experience", "professional experience", "experience", "employment history", "career history",
         "work history", "career overview", "clinical experience", "relevant experience", "accounting experience",
         "professional background", "work background", "professional history", "relevant work experience",
-        "career highlights",
+        "career highlights", "campaign experience", "consulting experience",
     ),
     "education": (
         "education", "academic background", "educational qualifications", "academics",
         "qualifications", "academic history", "academic training", "education and training",
-        "educational background", "degrees and certifications",
+        "educational background", "degrees and certifications", "selected coursework",
     ),
     "projects": (
         "professional projects", "projects", "personal projects", "key projects",
         "academic projects", "portfolio", "selected projects", "technical projects",
-        "project experience",
+        "project experience", "capstone projects", "clinical rotations", "academic and personal projects",
     ),
     "certifications": (
         "professional certifications", "certifications", "certificates", "licenses and certifications",
@@ -51,15 +51,11 @@ def _normalize_heading(value: str) -> str:
 
 
 SECTION_LOOKUP = {_normalize_heading(alias): section for section, aliases in SECTION_ALIASES.items() for alias in aliases}
-_ALIAS_REGEXES = sorted(
-    (re.escape(alias).replace(r"\ ", r"[\s._-]+") for aliases in SECTION_ALIASES.values() for alias in aliases),
-    key=len,
-    reverse=True,
-)
-UNIVERSAL_HEADER_REGEX = re.compile(
-    r"^[ \t]*([#•*–—-]?[ \t]*(?:" + "|".join(_ALIAS_REGEXES) + r")[ \t]*(?:[:：|])?)[ \t]*$",
-    re.IGNORECASE | re.MULTILINE,
-)
+
+
+def resolve_section_heading(line: str) -> str | None:
+    """Return the canonical section for a standalone heading."""
+    return SECTION_LOOKUP.get(_normalize_heading(line))
 
 
 class SectionDetector:
@@ -79,38 +75,28 @@ class SectionDetector:
             "certifications": [],
         }
 
-        # Step 1: Find all section markers across the full text
-        matches = list(UNIVERSAL_HEADER_REGEX.finditer(text))
-
-        if not matches:
-            # Fallback: All text in summary if no headers detected
+        active_section = "contact"
+        content: list[str] = []
+        found_heading = False
+        for line in text.splitlines():
+            heading, separator, inline_content = line.partition(":")
+            if not separator:
+                heading, separator, inline_content = line.partition("：")
+            section = resolve_section_heading(heading)
+            if section is None:
+                content.append(line)
+                continue
+            found_heading = True
+            sections[active_section].append("\n".join(content).strip())
+            active_section = section
+            content = [inline_content.strip()] if separator and inline_content.strip() else []
+        if not found_heading:
             return {"summary": text.strip()}
-
-        # Content before the first standalone section heading is contact/header.
-        first_match = matches[0]
-        lead_content = text[:first_match.start()].strip()
-        if lead_content:
-            sections["contact"].append(lead_content)
-
-        # Slice between consecutive matches
-        for i in range(len(matches)):
-            curr_match = matches[i]
-            header_raw = curr_match.group(1).strip(" \t\r\n:：|#•*–—-")
-            sec_key = self._resolve_section_key(header_raw)
-
-            chunk_start = curr_match.end()
-            chunk_end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
-            sec_text = text[chunk_start:chunk_end].strip()
-
-            if sec_text and sec_key in sections:
-                sections[sec_key].append(sec_text)
+        sections[active_section].append("\n".join(content).strip())
 
         # Merge and return non-empty sections
         return {
-            sec: "\n\n".join(chunks).strip()
+            sec: "\n\n".join(chunk for chunk in chunks if chunk)
             for sec, chunks in sections.items()
-            if chunks and "\n\n".join(chunks).strip()
+            if any(chunks)
         }
-
-    def _resolve_section_key(self, header_str: str) -> str:
-        return SECTION_LOOKUP.get(_normalize_heading(header_str), "summary")

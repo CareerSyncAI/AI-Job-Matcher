@@ -29,8 +29,24 @@ import numpy as np
 
 from src.similarity.base import BaseSimilarityEngine, SemanticMatchOutput
 from src.similarity.baseline_matcher import BaselineSemanticMatcher
+from src.similarity.evidence import (
+    distinct_text_lines,
+    evaluate_skill_evidence,
+    skill_key,
+    unique_candidate_skills,
+    unique_skill_items,
+)
 
 logger = logging.getLogger("careersync.similarity.embedding")
+
+
+def _valid_embedding_matrix(value: Any, row_count: int) -> np.ndarray:
+    matrix = np.asarray(value)
+    if matrix.ndim != 2 or matrix.shape[0] != row_count or matrix.shape[1] == 0:
+        raise ValueError("Encoder returned an empty or incorrectly shaped embedding matrix.")
+    if not np.isfinite(matrix).all() or not np.any(matrix, axis=1).all():
+        raise ValueError("Encoder returned a non-finite or zero embedding vector.")
+    return matrix
 
 
 class _BoundedJobEmbeddingCache:
@@ -163,18 +179,17 @@ class SentenceEmbeddingMatcher(BaseSimilarityEngine):
         if self._model is not None:
             return self._model
 
-        if self._load_failed:
-            raise RuntimeError(f"Embedding model initialization previously failed: {self._load_error_msg}")
-
         with self._load_lock:
             if self._model is not None:
                 return self._model
+            if self._load_failed:
+                raise RuntimeError(f"Embedding model initialization previously failed: {self._load_error_msg}")
 
             try:
                 logger.info(f"Loading embedding model '{self.model_id}' (revision: {self.model_revision}) on {self.device}...")
                 from sentence_transformers import SentenceTransformer
 
-                kwargs: dict[str, Any] = {"device": self.device}
+                kwargs: dict[str, Any] = {"device": self.device, "local_files_only": True}
                 if self.cache_dir:
                     kwargs["cache_folder"] = self.cache_dir
                 if self.model_revision:
@@ -183,8 +198,6 @@ class SentenceEmbeddingMatcher(BaseSimilarityEngine):
                 model = SentenceTransformer(self.model_id, **kwargs)
                 dim = getattr(model, "get_embedding_dimension", lambda: self.DEFAULT_DIMENSIONS)()
                 self.vector_dimensions = int(dim)
-                self._model = model
-
                 # Cache tokenizer from model if present
                 if hasattr(model, "tokenizer") and model.tokenizer is not None:
                     self._tokenizer = model.tokenizer
@@ -193,12 +206,13 @@ class SentenceEmbeddingMatcher(BaseSimilarityEngine):
                     except Exception:
                         pass
 
+                self._model = model
                 logger.info(f"Model '{self.model_id}' loaded successfully. Vector dim: {self.vector_dimensions}")
-                return self._model
+                return model
             except Exception as exc:
                 self._load_failed = True
-                self._load_error_msg = f"{type(exc).__name__}: {exc!s}"
-                logger.error(f"Failed to load embedding model '{self.model_id}': {self._load_error_msg}")
+                self._load_error_msg = "Cached embedding model could not be initialized. Check its pinned revision and restart after preparing the cache."
+                logger.error(f"Failed to load cached embedding model '{self.model_id}': {exc!s}")
                 raise RuntimeError(self._load_error_msg) from exc
 
     def _get_tokenizer(self) -> Any:
@@ -220,7 +234,7 @@ class SentenceEmbeddingMatcher(BaseSimilarityEngine):
 
             try:
                 from transformers import AutoTokenizer
-                kwargs: dict[str, Any] = {}
+                kwargs: dict[str, Any] = {"local_files_only": True}
                 if self.cache_dir:
                     kwargs["cache_dir"] = self.cache_dir
                 if self.model_revision:
@@ -268,89 +282,32 @@ class SentenceEmbeddingMatcher(BaseSimilarityEngine):
             cand_truncated = cand_meta["truncated"]
             job_truncated = job_meta["truncated"]
 
-            # Edge case: empty input from candidate or job
-            if not cand_chunks or not job_chunks:
-                duration_ms = (time.perf_counter() - start_time) * 1000
-                req_skills = job_requisition.get("required_skills", []) or []
-                pref_skills = job_requisition.get("preferred_skills", []) or []
-                all_skills = req_skills + pref_skills
-
-                return SemanticMatchOutput(
-                    raw_similarity=0.0,
-                    similarity_index=0.0,
-                    semantic_similarity_score=0.0,
-                    alignment_grade="Low",
-                    method=self.method_name,
-                    status="ok",
-                    fallback_reason=None,
-                    matched_key_concepts=[],
-                    missing_or_gap_concepts=all_skills[:5],
-                    evidence_status={
-                        "supported": [],
-                        "not_detected": [],
-                        "insufficient_information": all_skills,
-                    },
-                    evidence_breakdown=[
-                        {
-                            "requirement": s,
-                            "category": "required" if s in req_skills else "preferred",
-                            "status": "insufficient_information",
-                            "evidence_quote": None,
-                            "verification_type": "insufficient_material",
-                            "is_confirmed_gap": False,
-                            "note": "Document lacks sufficient readable content for evaluation."
-                        }
-                        for s in all_skills
-                    ],
-                    model_info={
-                        "engine": self.model_id,
-                        "model_id": self.model_id,
-                        "model_revision": self.model_revision,
-                        "vector_dimensions": self.vector_dimensions,
-                        "device": self.device,
-                        "offline_compatible": True
-                    },
-                    diagnostics={
-                        "unclamped_raw_cosine": 0.0,
-                        "raw_cosine_clamped": 0.0,
-                        "raw_similarity_definition": "Clamped cosine similarity [0.0, 1.0] for v1.1.0 contract compatibility.",
-                        "unclamped_cosine_definition": "Unbounded mathematical cosine similarity in [-1.0, 1.0].",
-                        "similarity_index_definition": "Calibrated 0-100 alignment index for recruiter UI presentation; not a hiring probability.",
-                        "candidate_tokens_total": cand_tokens,
-                        "job_tokens_total": job_tokens,
-                        "candidate_chunks_identified": cand_meta["total_identified"],
-                        "candidate_chunks_processed": cand_meta["processed_count"],
-                        "job_chunks_identified": job_meta["total_identified"],
-                        "job_chunks_processed": job_meta["processed_count"],
-                        "candidate_chunks_count": cand_meta["processed_count"],
-                        "job_chunks_count": job_meta["processed_count"],
-                        "chunks_processed": 0,
-                        "truncated": False,
-                        "coverage_ratio": 1.0,
-                        "omitted_sections": [],
-                        "latency_ms": round(duration_ms, 2)
-                    }
+            pooled_sim = 0.0
+            if cand_chunks and job_chunks:
+                # Encode repeated windows once and restore their positions for pooling.
+                unique_chunks = list(dict.fromkeys(cand_chunks))
+                cand_embeddings = model.encode(
+                    unique_chunks,
+                    convert_to_numpy=True,
+                    normalize_embeddings=True,
+                    show_progress_bar=False
                 )
+                cand_embeddings = _valid_embedding_matrix(cand_embeddings, len(unique_chunks))
+                if len(unique_chunks) < len(cand_chunks):
+                    positions = {chunk: index for index, chunk in enumerate(unique_chunks)}
+                    cand_embeddings = cand_embeddings[[positions[chunk] for chunk in cand_chunks]]
+                job_embeddings = self._encode_job_chunks(model, job_chunks)
 
-            # 2. Encode all chunks via SentenceTransformer (in memory)
-            cand_embeddings = model.encode(
-                cand_chunks,
-                convert_to_numpy=True,
-                normalize_embeddings=True,
-                show_progress_bar=False
-            )
-            job_embeddings = self._encode_job_chunks(model, job_chunks)
+                # 3. Compute cosine similarity between normalized embeddings
+                # sim_matrix shape: (len(cand_chunks), len(job_chunks))
+                sim_matrix = np.dot(cand_embeddings, job_embeddings.T)
 
-            # 3. Compute cosine similarity between normalized embeddings
-            # sim_matrix shape: (len(cand_chunks), len(job_chunks))
-            sim_matrix = np.dot(cand_embeddings, job_embeddings.T)
-
-            # Pooled cross-chunk alignment:
-            # - max_sim_cand_to_job: for every job chunk, what is the best matching resume chunk? (60% weight)
-            # - max_sim_job_to_cand: for every candidate chunk, what is the best matching job chunk? (40% weight)
-            max_sim_cand_to_job = float(np.mean(np.max(sim_matrix, axis=0)))
-            max_sim_job_to_cand = float(np.mean(np.max(sim_matrix, axis=1)))
-            pooled_sim = 0.6 * max_sim_cand_to_job + 0.4 * max_sim_job_to_cand
+                # Pooled cross-chunk alignment:
+                # - max_sim_cand_to_job: for every job chunk, what is the best matching resume chunk? (60% weight)
+                # - max_sim_job_to_cand: for every candidate chunk, what is the best matching job chunk? (40% weight)
+                max_sim_cand_to_job = float(np.mean(np.max(sim_matrix, axis=0)))
+                max_sim_job_to_cand = float(np.mean(np.max(sim_matrix, axis=1)))
+                pooled_sim = 0.6 * max_sim_cand_to_job + 0.4 * max_sim_job_to_cand
 
             # Unclamped true mathematical cosine similarity [-1.0, 1.0]
             unclamped_raw_cosine = float(pooled_sim)
@@ -369,76 +326,7 @@ class SentenceEmbeddingMatcher(BaseSimilarityEngine):
             else:
                 grade = "Low"
 
-            # 4. Extract verifiable concepts with 3-way evidence status and authentic verbatim quotes
-            cand_skills = candidate_profile.get("skills", []) or []
-            cand_headline = candidate_profile.get("headline", "") or ""
-            cand_summary = candidate_profile.get("experience_summary", "") or ""
-            sections = candidate_profile.get("sections") or {}
-            all_cand_section_text = " ".join(sections.values()) if isinstance(sections, dict) else ""
-            full_cand_text = f"{cand_headline} {' '.join(cand_skills)} {cand_summary} {all_cand_section_text}".lower()
-            cand_skills_set = set(s.lower() for s in cand_skills)
-
-            job_req_skills = job_requisition.get("required_skills", []) or []
-            job_pref_skills = job_requisition.get("preferred_skills", []) or []
-
-            matched_concepts: list[str] = []
-            missing_concepts: list[str] = []
-            evidence_breakdown: list[dict[str, Any]] = []
-
-            has_substantive_text = len(full_cand_text.strip()) >= 20
-            all_req_skills_categorized = (
-                [("required", s) for s in job_req_skills] +
-                [("preferred", s) for s in job_pref_skills]
-            )
-
-            for category, s in all_req_skills_categorized:
-                s_lower = s.lower()
-                if s_lower in cand_skills_set or s_lower in full_cand_text:
-                    matched_concepts.append(s)
-                    # Extract authentic verbatim text quote from candidate materials
-                    raw_quote = (
-                        self._find_verbatim_quote(s, cand_summary) or
-                        self._find_verbatim_quote(s, all_cand_section_text) or
-                        self._find_verbatim_quote(s, cand_headline)
-                    )
-                    evidence_breakdown.append({
-                        "requirement": s,
-                        "category": category,
-                        "status": "supported",
-                        "evidence_quote": raw_quote or f"Declared skill item: '{s}'",
-                        "verification_type": "verbatim_text_quote" if raw_quote else "declared_skill_token",
-                        "is_confirmed_gap": False,
-                        "note": "Direct mention verified in candidate source text. Profoundness/seniority requires recruiter review.",
-                    })
-                elif not has_substantive_text:
-                    missing_concepts.append(s)
-                    evidence_breakdown.append({
-                        "requirement": s,
-                        "category": category,
-                        "status": "insufficient_information",
-                        "evidence_quote": None,
-                        "verification_type": "insufficient_material",
-                        "is_confirmed_gap": False,
-                        "note": "Candidate profile contains insufficient text to evaluate requirement.",
-                    })
-                else:
-                    missing_concepts.append(s)
-                    evidence_breakdown.append({
-                        "requirement": s,
-                        "category": category,
-                        "status": "not_detected",
-                        "evidence_quote": None,
-                        "verification_type": "unmentioned",
-                        "is_confirmed_gap": False,
-                        "note": "Not detected in candidate profile. Absence of mention is not proof of candidate deficiency.",
-                    })
-
-            evidence_status = {
-                "supported": [e["requirement"] for e in evidence_breakdown if e["status"] == "supported"],
-                "not_detected": [e["requirement"] for e in evidence_breakdown if e["status"] == "not_detected"],
-                "insufficient_information": [e["requirement"] for e in evidence_breakdown if e["status"] == "insufficient_information"],
-            }
-
+            evidence = evaluate_skill_evidence(candidate_profile, job_requisition)
             duration_ms = (time.perf_counter() - start_time) * 1000
 
             total_chunks = len(cand_chunks) + len(job_chunks)
@@ -460,10 +348,6 @@ class SentenceEmbeddingMatcher(BaseSimilarityEngine):
                 method=self.method_name,
                 status="ok",
                 fallback_reason=None,
-                matched_key_concepts=matched_concepts[:8],
-                missing_or_gap_concepts=missing_concepts[:5],
-                evidence_status=evidence_status,
-                evidence_breakdown=evidence_breakdown,
                 model_info={
                     "engine": self.model_id,
                     "model_id": self.model_id,
@@ -477,7 +361,7 @@ class SentenceEmbeddingMatcher(BaseSimilarityEngine):
                     "raw_cosine_clamped": round(raw_sim, 4),
                     "raw_similarity_definition": "Clamped cosine similarity [0.0, 1.0] for v1.1.0 contract compatibility.",
                     "unclamped_cosine_definition": "Unbounded mathematical cosine similarity in [-1.0, 1.0]. Negative values indicate opposing vectors.",
-                    "similarity_index_definition": "Calibrated 0-100 alignment index for recruiter UI presentation; not a hiring probability.",
+                    "similarity_index_definition": "0-100 clamped cosine alignment index for diagnostics; not a hiring probability.",
                     "candidate_tokens_total": cand_tokens,
                     "job_tokens_total": job_tokens,
                     "candidate_chunks_identified": cand_meta["total_identified"],
@@ -486,12 +370,13 @@ class SentenceEmbeddingMatcher(BaseSimilarityEngine):
                     "job_chunks_processed": job_meta["processed_count"],
                     "candidate_chunks_count": cand_meta["processed_count"],
                     "job_chunks_count": job_meta["processed_count"],
-                    "chunks_processed": total_chunks,
+                    "chunks_processed": total_chunks if cand_chunks and job_chunks else 0,
                     "truncated": cand_truncated or job_truncated,
                     "coverage_ratio": effective_coverage,
                     "omitted_sections": omitted,
                     "latency_ms": round(duration_ms, 2)
-                }
+                },
+                **evidence,
             )
 
         except Exception as exc:
@@ -533,6 +418,7 @@ class SentenceEmbeddingMatcher(BaseSimilarityEngine):
                     normalize_embeddings=True,
                     show_progress_bar=False,
                 )
+                encoded = _valid_embedding_matrix(encoded, len(missing_keys))
                 encoded_by_key = {}
                 for key, vector in zip(missing_keys, encoded, strict=True):
                     self._job_embedding_cache.put(key, vector)
@@ -566,9 +452,10 @@ class SentenceEmbeddingMatcher(BaseSimilarityEngine):
 
     def _chunk_candidate_profile_detailed(self, profile: dict[str, Any]) -> dict[str, Any]:
         """Produce structured, tokenizer-aware chunks with complete diagnostic metadata."""
-        headline = (profile.get("headline", "") or "").strip()
-        skills = profile.get("skills", []) or []
-        summary = (profile.get("experience_summary", "") or "").strip()
+        skills = unique_candidate_skills(profile.get("skills"))
+        labels = {skill_key(skill) for skill in skills}
+        seen: set[str] = set()
+        headline = "\n".join(distinct_text_lines(profile.get("headline") or "", labels, seen))
         sections_dict = profile.get("sections") if isinstance(profile.get("sections"), dict) else {}
 
         chunk_records: list[tuple[str, str]] = []  # (chunk_text, section_name)
@@ -592,7 +479,7 @@ class SentenceEmbeddingMatcher(BaseSimilarityEngine):
             for sec_name, sec_content in sections_dict.items():
                 if not sec_content or not isinstance(sec_content, str):
                     continue
-                content_clean = sec_content.strip()
+                content_clean = "\n".join(distinct_text_lines(sec_content, labels, seen))
                 if not content_clean:
                     continue
                 sec_chunks, sec_tokens = self._chunk_text_by_tokens(
@@ -601,8 +488,9 @@ class SentenceEmbeddingMatcher(BaseSimilarityEngine):
                 for c in sec_chunks:
                     chunk_records.append((c, sec_name))
                 total_tokens += sec_tokens
-        elif summary:
-            # Fallback to experience_summary
+        if not any(section != "header" for _, section in chunk_records) and (
+            summary := "\n".join(distinct_text_lines(profile.get("experience_summary") or "", labels, seen))
+        ):
             sum_chunks, sum_tokens = self._chunk_text_by_tokens(
                 summary, prefix="[Experience Summary]"
             )
@@ -642,8 +530,8 @@ class SentenceEmbeddingMatcher(BaseSimilarityEngine):
     def _chunk_job_requisition_detailed(self, requisition: dict[str, Any]) -> dict[str, Any]:
         """Produce structured, tokenizer-aware chunks for job requisition with metadata."""
         title = (requisition.get("title", "") or "").strip()
-        req_skills = requisition.get("required_skills", []) or []
-        pref_skills = requisition.get("preferred_skills", []) or []
+        req_skills = unique_skill_items(requisition.get("required_skills", []) or [])
+        pref_skills = unique_skill_items(requisition.get("preferred_skills", []) or [])
         desc = (requisition.get("description", "") or "").strip()
 
         chunk_records: list[tuple[str, str]] = []

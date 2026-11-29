@@ -63,6 +63,46 @@ def test_current_employment_handling(exp_extractor):
     assert entries[0]["duration_months"] > 0
 
 
+@pytest.mark.parametrize("separator", [" at ", "\t@\t", " | ", ","])
+def test_role_organization_separators(exp_extractor, separator):
+    result = exp_extractor.extract(f"Research Engineer{separator}Apex, Inc.\nSept.\u00a02020 until 12/21")
+    [entry] = result["entries"]
+    assert (entry["role_title"], entry["organization"]) == ("Research Engineer", "Apex, Inc.")
+    assert (entry["start_date"], entry["end_date"]) == ("2020-09", "2021-12")
+
+
+def test_long_layout_whitespace_and_near_miss_date(exp_extractor):
+    whitespace = "\t " * 25_000
+    text = (
+        f"Research{whitespace}Engineer, Apex\n"
+        f"Sep{whitespace}unknown\n"
+        f"Sep{whitespace}2020 until Dec 2021"
+    )
+    [entry] = exp_extractor.extract(text)["entries"]
+    assert (entry["start_date"], entry["end_date"]) == ("2020-09", "2021-12")
+
+    [entry] = exp_extractor.extract(f"Research{whitespace}Engineer\n2020 - 2021")["entries"]
+    assert entry["role_title"] == f"Research{whitespace}Engineer"
+    assert entry["organization"] == "Organization"
+
+
+def test_academic_project_dates_do_not_add_professional_tenure(exp_extractor):
+    text = """
+    Academic Projects:
+    Capstone at College | Jan 2020 - Dec 2023
+    Work Experience
+    Part-time Analyst | Apex | Jan 2024 - Dec 2024
+    - Built reconciliations for month-end close.
+    Education
+    Coursework in financial modeling and analytics.
+    """
+    result = exp_extractor.extract(text)
+    [entry] = result["entries"]
+    assert result["total_experience_months"] == 11
+    assert (entry["role_title"], entry["organization"]) == ("Part-time Analyst", "Apex")
+    assert entry["highlights"] == ["Built reconciliations for month-end close."]
+
+
 def test_education_extractor(edu_extractor):
     text = """
     Master of Science in Computer Science, Stanford University (2018 - 2020)
@@ -115,4 +155,6 @@ def test_malformed_and_reversed_date_ranges_safely_ignored(exp_extractor):
     res = exp_extractor.extract(text)
     assert len(res["entries"]) == 1
     assert res["entries"][0]["organization"] == "Good Corp"
-    assert res["total_experience_months"] >= 24
+    # With no months supplied, the known span runs from Dec 2021 to Jan 2023.
+    assert res["total_experience_months"] == 13
+    assert (res["entries"][0]["start_date"], res["entries"][0]["end_date"]) == ("2021", "2023")
