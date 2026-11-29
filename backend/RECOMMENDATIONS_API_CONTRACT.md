@@ -48,41 +48,49 @@ Each job in the list conforms to `JobResponse`:
   {
     "id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
     "title": "Senior Python Backend Engineer",
-    "description": "Architect scalable APIs with FastAPI and PostgreSQL.",
-    "company_name": "Tech Corp",
+    "department": "Platform Engineering",
     "location": "Remote",
-    "job_type": "full_time",
-    "workplace_type": "remote",
-    "experience_min_years": 3,
-    "experience_max_years": 6,
+    "employment_type": "full_time",
+    "work_arrangement": "remote",
+    "experience_min_years": 3.0,
     "education_required": "Bachelor's",
+    "description": "Architect scalable APIs with FastAPI and PostgreSQL.",
     "status": "open",
     "skills": [
       {
         "id": "1fa85f64-5717-4562-b3fc-2c963f66afa1",
         "name": "Python",
-        "category": "Backend Engineering",
-        "required": true
+        "required": true,
+        "min_years": null
       },
       {
         "id": "1fa85f64-5717-4562-b3fc-2c963f66afa2",
         "name": "FastAPI",
-        "category": "Backend Engineering",
-        "required": true
+        "required": true,
+        "min_years": null
       }
     ],
-    "created_at": "2026-11-20T10:00:00Z"
+    "evaluation_weights": {
+      "skills": 0,
+      "experience": 0,
+      "education": 0,
+      "semantic": 0
+    },
+    "created_at": "2026-11-20T10:00:00Z",
+    "applicant_count": 0
   }
 ]
 ```
 
-*Note: Internal scoring weights are stripped (`hide_internal_weights=True`) for candidate safety.*
+*Note: Internal scoring weights are zeroed out (`hide_internal_weights=True`) for candidate safety.*
 
 ---
 
 ## Error Codes
 
-- `400 Bad Request`: `{"detail": "Selected resume analysis is not completed yet."}`
+Errors use the standard API error envelope:
+
+- `400 Bad Request`: `{"error": {"code": "http_400", "message": "Selected resume analysis is not completed yet.", "request_id": "..."}}`
 - `401 Unauthorized`: Missing or invalid Bearer token.
 - `403 Forbidden`: Authenticated user is not a candidate.
-- `404 Not Found`: `{"detail": "Resume not found or does not belong to candidate."}`
+- `404 Not Found`: `{"error": {"code": "http_404", "message": "Resume not found or does not belong to candidate.", "request_id": "..."}}`

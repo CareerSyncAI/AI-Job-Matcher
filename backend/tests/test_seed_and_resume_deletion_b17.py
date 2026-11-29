@@ -195,3 +195,70 @@ def test_recruiter_cannot_delete_candidate_resume(
     assert res.status_code == 403
     error_msg = res.json().get("error", {}).get("message", "").lower()
     assert "recruiters cannot delete" in error_msg
+
+
+def test_resume_deletion_conflict_when_analysis_active(
+    client: TestClient, db_session, candidate_user_and_profile
+):
+    _, cand_profile, cand_token = candidate_user_and_profile
+    headers = {"Authorization": f"Bearer {cand_token}"}
+
+    resume = Resume(
+        candidate_id=cand_profile.id,
+        original_filename="active_resume.pdf",
+        storage_key="active_key.pdf",
+        byte_size=1200,
+        sha256="f" * 64,
+        mime_type="application/pdf",
+        processing_status=ProcessingStatus.COMPLETED,
+    )
+    db_session.add(resume)
+    db_session.flush()
+
+    active_run = ResumeAnalysisRun(
+        resume_id=resume.id,
+        status="running",
+        current_stage="extract",
+        attempt_number=1,
+    )
+    db_session.add(active_run)
+    db_session.commit()
+
+    res = client.delete(f"/api/v1/resumes/{resume.id}", headers=headers)
+    assert res.status_code == 409
+    error_msg = res.json().get("error", {}).get("message", "").lower()
+    assert "in progress" in error_msg
+    assert db_session.get(Resume, resume.id) is not None
+
+
+def test_resume_deletion_cleans_storage_after_db_removal(
+    client: TestClient, db_session, candidate_user_and_profile
+):
+    _, cand_profile, cand_token = candidate_user_and_profile
+    headers = {"Authorization": f"Bearer {cand_token}"}
+
+    resume = Resume(
+        candidate_id=cand_profile.id,
+        original_filename="cleanup_order.pdf",
+        storage_key="cleanup_order_key.pdf",
+        byte_size=1200,
+        sha256="1" * 64,
+        mime_type="application/pdf",
+        processing_status=ProcessingStatus.COMPLETED,
+    )
+    db_session.add(resume)
+    db_session.commit()
+    resume_id = resume.id
+
+    observed_db_state: list[bool] = []
+
+    def _spy_delete_storage_key(storage_key: str, db=None) -> bool:
+        referenced = db.query(Resume).filter(Resume.storage_key == storage_key).first() if db else None
+        observed_db_state.append(referenced is None)
+        return True
+
+    with patch("app.services.resumes.ResumeService.delete_storage_key", side_effect=_spy_delete_storage_key):
+        res = client.delete(f"/api/v1/resumes/{resume_id}", headers=headers)
+        assert res.status_code == 204
+
+    assert observed_db_state == [True]

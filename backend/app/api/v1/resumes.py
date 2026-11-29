@@ -32,7 +32,13 @@ from app.models.entities import (
     ResumeAnalysisRun,
     User,
 )
-from app.models.enums import ApplicationStatus, AttentionReason, ProcessingStatus, UserRole
+from app.models.enums import (
+    ApplicationStatus,
+    AttentionReason,
+    ProcessingStatus,
+    ResumeAnalysisStatus,
+    UserRole,
+)
 from app.schemas.resumes import (
     AnalyzeTextPayload,
     ATSAnalysisSchema,
@@ -626,6 +632,25 @@ def delete_resume(
 
     verify_resume_access(resume, current_user, db)
 
+    # Prevent deleting a resume while processing or an analysis run is active
+    active_run_exists = (
+        db.query(ResumeAnalysisRun.id)
+        .filter(
+            ResumeAnalysisRun.resume_id == resume_id,
+            ResumeAnalysisRun.status.in_([ResumeAnalysisStatus.QUEUED, ResumeAnalysisStatus.RUNNING]),
+        )
+        .first()
+        is not None
+    )
+    if (
+        resume.processing_status in (ProcessingStatus.QUEUED, ProcessingStatus.UPLOADING, ProcessingStatus.PROCESSING)
+        or active_run_exists
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cannot delete resume while analysis or processing is in progress.",
+        )
+
     # Protect historical evaluation records of submitted applications
     linked_applications_count = (
         db.query(Application)
@@ -641,18 +666,19 @@ def delete_resume(
             ),
         )
 
-    # Clean up associated analysis runs
+    storage_key = resume.storage_key
+
+    # Clean up associated analysis runs and remove resume record first
     db.query(ResumeAnalysisRun).filter(ResumeAnalysisRun.resume_id == resume_id).delete(synchronize_session=False)
-
-    # Clean up physical storage if key exists
-    if resume.storage_key:
-        try:
-            ResumeService.delete_storage_key(resume.storage_key, db=db)
-        except Exception as exc:
-            logger.warning("Could not delete physical storage key %s: %s", resume.storage_key, exc)
-
     db.delete(resume)
     db.commit()
+
+    # Clean up physical storage after transaction commits so DB reference check sees it removed
+    if storage_key:
+        try:
+            ResumeService.delete_storage_key(storage_key, db=db)
+        except Exception as exc:
+            logger.warning("Could not delete physical storage key %s: %s", storage_key, exc)
 
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
